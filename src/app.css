@@ -36,6 +36,9 @@ button.big, label.big { margin: 8px; font-size: 20px; }
 .tab.on { background: #1c2b3a; color: #fff; }
 .tools { display: flex; flex: none; flex-wrap: wrap; align-items: center; margin: 0 -4px 8px; }
 .tools > * { margin: 4px; }
+.tools.extra { flex-wrap: nowrap; }
+.tools.extra input { width: auto; min-width: 0; -webkit-flex: 1; flex: 1; }
+.tools.extra input:first-child { -webkit-flex: 0.7; flex: 0.7; }
 .tools.bottom { border-top: 1px solid #c9bfa9; padding-top: 6px; margin-bottom: 0; }
 button, .btn { font: inherit; }
 button.main, .btn.main { background: #1c2b3a; color: #fff; border-color: #1c2b3a; }

@@ -8,8 +8,10 @@ import { loadNotes, redraw, NoteLayer, COLORS, MARKS, PEN, MARK, TEXT, ERASE, pe
 import { adjustPanel } from './adjust.js';
 import { toast, oops, modalOpen, elegir, acciones } from './ui.js';
 
-// o: {list: [idDoc], index, concert, title, page, onExit}
+// o: {list: [idDoc], index, concert, group, title, page, onExit}
+// group: ensayo abierto. Sus anotaciones son solo suyas.
 export function openReader(root, o) {
+  const scope = o.group || '', many = (o.concert || o.group) && o.list.length > 1;
   let index = o.index || 0, docId = o.list[index], pdf = null, page = 1, token = 0, dead = false, busy = false;
   let shown = null, next = null, prev = null, offset = 0, annot = false, panel = null, layers = [], crop = false, wantEnd = false, navTimer = 0;
   // Zoom con dos dedos: escala y desplazamiento de la página mostrada. Se vuelve a 1 al cambiar de página.
@@ -34,6 +36,7 @@ export function openReader(root, o) {
     // En concierto no se edita, pero sí se salta a otra obra o a una página de la obra actual.
     if (o.concert) { bar.appendChild(h('button', { click: pickWork }, 'Otra obra')); bar.appendChild(h('button', { click: pickPage }, 'Ir a página')); return; }
     bar.appendChild(h('button', { class: annot ? 'on' : '', click: toggleAnnot }, '✎ Anotar'));
+    if (many) bar.appendChild(h('button', { click: pickWork }, 'Otra obra'));
     bar.appendChild(h('button', { click: pickPage }, 'Ir a página'));
     bar.appendChild(h('button', { click: moreMenu }, 'Más'));
   }
@@ -79,7 +82,8 @@ export function openReader(root, o) {
   function label() {
     const d = doc(), t = d ? d.name : '', last = Math.min(page + step() - 1, pdf ? pdf.pages : page);
     const n = pdf ? (last > page ? page + '–' + last : page) + '/' + pdf.pages : '';
-    info.textContent = (o.concert ? (index + 1) + ' de ' + o.list.length + ' · ' : '') + t + (n ? ' · ' + n : '');
+    const g = scope && lib.groups[scope];
+    info.textContent = (g ? g.name + ' · ' : '') + (many ? (index + 1) + ' de ' + o.list.length + ' · ' : '') + t + (n ? ' · ' + n : '');
     count.textContent = n;
   }
   function night() {
@@ -101,7 +105,7 @@ export function openReader(root, o) {
     elegir('Ir a la página', l).then((v) => { if (v && !dead) { page = v; offset = 0; show(); } });
   }
   function pickWork() {
-    elegir('Obras del concierto', o.list.map((id, i) => ({ v: i, text: (i + 1) + '. ' + (lib.docs[id] ? lib.docs[id].name : '—') }))).then((v) => { if (v !== undefined && v !== index) goWork(v, 1); });
+    elegir(o.concert ? 'Obras del concierto' : 'Obras del ensayo', o.list.map((id, i) => ({ v: i, text: (i + 1) + '. ' + (lib.docs[id] ? lib.docs[id].name : '—') }))).then((v) => { if (v !== undefined && v !== index) goWork(v, 1); });
   }
 
   // --- páginas
@@ -135,7 +139,7 @@ export function openReader(root, o) {
           filter(slot, adj);
           out.slots.push(slot);
           out.el.appendChild(slot.el);
-          return loadNotes(d.id, num).then((l) => { slot.notes = l; redraw(slot, l); }, oops).then(() => true);
+          return loadNotes(d.id, num, scope).then((l) => { slot.notes = l; redraw(slot, l); }, oops).then(() => true);
         });
       });
     });
@@ -176,7 +180,7 @@ export function openReader(root, o) {
     shown = s;
     stage.appendChild(s.el);
     if (old && old !== s) keep(old);
-    layers = s.slots.map((slot) => { const l = new NoteLayer(slot, docId, currentTool, refreshUndo, oops); return l; });
+    layers = s.slots.map((slot) => { const l = new NoteLayer(slot, docId, currentTool, refreshUndo, oops, scope); return l; });
     if (annot) s.slots.forEach((x) => redraw(x, x.notes));
     const room = overflow();
     if (wantEnd) { offset = room; wantEnd = false; }
@@ -230,7 +234,7 @@ export function openReader(root, o) {
     if (key === saved || !doc()) return;
     saved = key;
     setPage(docId, page, pdf && pdf.pages).catch(oops);
-    db.put('meta', 'session', { doc: docId, page, concert: o.concert || '', index }).catch(() => null);
+    db.put('meta', 'session', { doc: docId, page, concert: o.concert || '', group: scope, index }).catch(() => null);
   }
 
   function go(d) {
@@ -241,11 +245,11 @@ export function openReader(root, o) {
     const p = page + d * step();
     // En la última y en la primera página no se avisa: simplemente no pasa nada.
     if (p > pdf.pages) {
-      if (o.concert && index < o.list.length - 1) goWork(index + 1, 1);
+      if (many && index < o.list.length - 1) goWork(index + 1, 1);
       return;
     }
     if (p < 1 && page === 1) {
-      if (o.concert && index > 0) goWork(index - 1, -1);
+      if (many && index > 0) goWork(index - 1, -1);
       return;
     }
     hideBar();

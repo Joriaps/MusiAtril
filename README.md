@@ -114,6 +114,7 @@ La interfaz está pensada para alguien a quien la informática le pone nervioso:
 - **Enlazar lápiz** (en Opciones): se toca 5 veces con la punta y la app aprende el tamaño del contacto para ignorar la palma. En un iPad Pro reconoce el Apple Pencil: entonces solo escribe el lápiz y el dedo pasa página.
 - **Mejorar la imagen:** brillo, contraste, fondo más blanco, blanco y negro, invertir colores, girar, enderezar y recortar, para toda la partitura o una página.
 - **Biblioteca:** carpetas, etiquetas, búsqueda sin tildes, orden y selección múltiple. Cada partitura tiene un botón «Más». Borrar una carpeta no borra sus partituras. Si hay versión nueva o hace un mes que no hay copia, lo avisa arriba.
+- **Ensayos:** una carpeta por coral o grupo con sus obras; la misma partitura puede estar en varios ensayos. Cada ensayo guarda sus propias anotaciones (clave `docId/idEnsayo/página`; las de «Partituras» son `docId/página`), y desde «Más» en una obra se copian las de otro ensayo. Datos opcionales: día y hora, lugar, director, voz, notas y los que se añadan. Base de datos versión 2 (almacén `groups`); copias versión 2, que siguen aceptando las de versión 1.
 - **Conciertos:** se ordenan arrastrando por ≡. «Tocar el concierto» bloquea la edición y pasa solo a la obra siguiente. «Quitar» pregunta antes de sacar una obra.
 - **Opciones:** a la vista, la copia de seguridad, el lápiz y el estado de la app. «Mostrar más opciones» abre la copia como texto, el espacio y el diagnóstico.
 

@@ -90,7 +90,7 @@ export function settingsTab(body, root, home) {
   }
   function apply(text, pc) {
     const o = validate(text);
-    return confirmar('Restaurar copia', o.docs.length + ' partituras, ' + o.folders.length + ' carpetas, ' + o.concerts.length + ' conciertos y anotaciones en ' + o.notes.length + ' páginas. Lo que coincida se sustituye por lo de la copia; el resto se conserva.', 'Restaurar').then((y) => {
+    return confirmar('Restaurar copia', o.docs.length + ' partituras, ' + o.folders.length + ' carpetas, ' + o.concerts.length + ' conciertos, ' + o.groups.length + ' ensayos y anotaciones en ' + o.notes.length + ' páginas. Lo que coincida se sustituye por lo de la copia; el resto se conserva.', 'Restaurar').then((y) => {
       if (!y) return null;
       return restore(o).then((r) => {
         if (!r.missing.length || !pc) { done(r, 0, []); return null; }
@@ -149,7 +149,7 @@ function saveFile(home) {
     const file = new File([JSON.stringify(o)], name, { type: 'application/json' });
     const saved = () => pref('backup', Date.now()).then(() => { home(); toast('Copia guardada.'); });
     modal('Copia preparada (sin PDFs)', h('div', null,
-      h('p', { text: o.docs.length + ' partituras, ' + o.folders.length + ' carpetas, ' + o.concerts.length + ' conciertos y anotaciones en ' + Object.keys(o.notes).length + ' páginas.' }),
+      h('p', { text: o.docs.length + ' partituras, ' + o.folders.length + ' carpetas, ' + o.concerts.length + ' conciertos, ' + o.groups.length + ' ensayos y anotaciones en ' + Object.keys(o.notes).length + ' páginas.' }),
       h('p', { text: 'Pulsa Guardar y elige «Guardar en Archivos».' })), [{
       text: 'Guardar', class: 'main', fn: () => {
         if (navigator.canShare && navigator.canShare({ files: [file] })) {

@@ -245,6 +245,35 @@ try {
   check(await page.evaluate(() => document.querySelector('.bar .grow').textContent.startsWith('2 de 3')), 'en concierto, «Ir a página» va a una página de la obra actual');
   await click('‹ Volver'); await text('Tocar el concierto'); await click('‹ Conciertos');
 
+  // --- ensayos: la misma partitura en dos corales, con anotaciones separadas
+  const groups = async () => Object.values(await idb('groups'));
+  const newG = async (n) => { await click('Ensayo nuevo'); await fill(n); await fill('Martes 20:00', 1); await click('＋ Añadir otro dato'); await fill('Teléfono', 6); await fill('600 000 000', 7); if (n === 'Coral A') await page.evaluate(() => { document.querySelectorAll('.modal input')[6].value = 'Teléfono'; document.querySelectorAll('.modal input')[7].value = '600 000 000'; document.querySelector('.mbody').scrollTop = 9999; }), await shot('ensayo-datos'); await click('Crear'); await text('Añade las obras');
+    await click('Añadir obras'); await page.evaluate(() => document.querySelectorAll('.modal .item input').forEach((x) => x.click())); await click('Añadir', '.foot button'); await sleep(400); await click('‹ Ensayos'); };
+  await click('Ensayos', '.tab'); await text('Todavía no hay ensayos');
+  await newG('Coral A'); await newG('Coral B');
+  const [gA, gB] = ['Coral A', 'Coral B'].map((n) => null); const G = await groups(), A = G.find((g) => g.name === 'Coral A'), B = G.find((g) => g.name === 'Coral B');
+  check(A.items.length === 3 && B.items.join() === A.items.join(), 'la misma partitura en dos ensayos');
+  check(A.when === 'Martes 20:00' && A.extra.length === 1 && A.extra[0].k === 'Teléfono', 'datos del ensayo y datos añadidos');
+  const doc0 = A.items[0], gen = Object.keys(await idb('notes')).filter((k) => k.startsWith(doc0 + '/')).sort().join();
+  await click('Coral A'); await text('Teléfono: 600 000 000');
+  await page.evaluate(() => document.querySelector('.item .more').click()); await page.waitForSelector('.viewer'); await sleep(2500);
+  check(await page.evaluate(() => document.querySelector('.bar .grow').textContent.startsWith('Coral A · 1 de 3')), 'el lector dice en qué ensayo estás');
+  await click('✎ Anotar'); await sleep(3000); await click('Lápiz', '.abar button');
+  await drag([[300, 400], [380, 430], [460, 400]]); await sleep(500);
+  const pg = await page.evaluate(() => document.querySelector('.spread').getAttribute('data-p'));
+  const nA = (await idb('notes'))[doc0 + '/' + A.id + '/' + pg];
+  check(nA && nA.length === 1, 'la anotación se guarda en el ensayo');
+  check(Object.keys(await idb('notes')).filter((k) => new RegExp('^' + doc0 + '/\\d+$').test(k)).sort().join() === gen.split(',').filter((k) => new RegExp('^' + doc0 + '/\\d+$').test(k)).join(), 'y no toca las generales');
+  await click('Listo', '.abar button'); await sleep(300); await page.touchscreen.tap(384, 500); await sleep(200); await click('‹ Volver'); await text('Teléfono'); await click('‹ Ensayos');
+  await click('Coral B'); await text('Añadir obras');
+  await page.evaluate(() => document.querySelectorAll('.item .more')[1].click()); await click('Copiar anotaciones', '.sheet button'); await click('Coral A', '.sheet button'); await text('Anotaciones copiadas');
+  check(JSON.stringify((await idb('notes'))[doc0 + '/' + B.id + '/' + pg]) === JSON.stringify(nA), 'copiar anotaciones de otro ensayo');
+  await click('‹ Ensayos');
+  await page.evaluate(() => [...document.querySelectorAll('.item')].find((x) => x.textContent.includes('Coral A')).querySelector('.more').click()); await click('Borrar ensayo', '.sheet button'); await click('Borrar', '.foot button'); await sleep(400);
+  const left = Object.keys(await idb('notes'));
+  check(!left.some((k) => k.includes('/' + A.id + '/')) && left.includes(doc0 + '/' + B.id + '/' + pg) && (await groups()).length === 1, 'borrar un ensayo borra solo sus anotaciones');
+  await shot('ensayos');
+
   // --- copias
   const moreOpts = async () => { if (await page.evaluate(() => !!document.querySelector('.moreopts.hidden'))) await click('Mostrar más opciones'); };
   await click('Opciones', '.tab'); await sleep(300); await shot('opciones');
@@ -252,12 +281,12 @@ try {
   if (await page.evaluate(() => /Conectar con/.test(document.body.textContent))) { await fill(code()); await click('Conectar'); await text('Copia guardada', 60000); }
   await click('Entendido');
   check(fs.readdirSync(path.join(tmp, 'copias/pdfs')).filter((n) => n.endsWith('.pdf')).length === 3, 'copia con PDFs en el PC, sin repetir iguales');
-  const before = JSON.stringify([await idb('docs'), await idb('notes'), await idb('concerts'), await idb('folders')].map((o) => Object.keys(o).sort()));
-  await page.evaluate(() => new Promise((ok) => { const r = indexedDB.open('atril'); r.onsuccess = () => { const t = r.result.transaction(['docs', 'chunks', 'notes', 'folders', 'concerts', 'meta'], 'readwrite'); ['docs', 'chunks', 'notes', 'folders', 'concerts', 'meta'].forEach((s) => t.objectStore(s).clear()); t.oncomplete = () => { r.result.close(); ok(); }; }; }));
+  const before = JSON.stringify([await idb('docs'), await idb('notes'), await idb('concerts'), await idb('folders'), await idb('groups')].map((o) => Object.keys(o).sort()));
+  await page.evaluate(() => new Promise((ok) => { const r = indexedDB.open('atril'); r.onsuccess = () => { const t = r.result.transaction(['docs', 'chunks', 'notes', 'folders', 'concerts', 'groups', 'meta'], 'readwrite'); ['docs', 'chunks', 'notes', 'folders', 'concerts', 'groups', 'meta'].forEach((s) => t.objectStore(s).clear()); t.oncomplete = () => { r.result.close(); ok(); }; }; }));
   await page.reload({ waitUntil: 'load' }); await text('Todavía no hay partituras');
   await click('Opciones', '.tab'); await click('Recuperar del PC'); await fill(code()); await click('Conectar'); await page.waitForSelector('.sheet button'); await page.evaluate(() => document.querySelector('.sheet button').click());
   await text('Restaurar copia'); await click('Restaurar', '.foot button'); await text('Copia restaurada', 60000); await shot('restaurada'); await click('Entendido');
-  const after = JSON.stringify([await idb('docs'), await idb('notes'), await idb('concerts'), await idb('folders')].map((o) => Object.keys(o).sort()));
+  const after = JSON.stringify([await idb('docs'), await idb('notes'), await idb('concerts'), await idb('folders'), await idb('groups')].map((o) => Object.keys(o).sort()));
   console.log('  --   ' + before.length + ' / ' + after.length);
   check(before === after, 'borrado total y recuperación: todo igual');
   check(Object.values(await idb('docs')).every((d) => d.blob), 'con todos sus PDFs');

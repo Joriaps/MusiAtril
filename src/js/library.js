@@ -5,6 +5,7 @@ import { pedir, confirmar, acciones, elegir, toast, oops, modal } from './ui.js'
 import { importScreen, addFiles } from './importer.js';
 import { openReader } from './reader.js';
 import { newConcert, concertsTab } from './concerts.js';
+import { newGroup, groupsTab } from './rehearsals.js';
 import { settingsTab } from './settings.js';
 import { helpTab } from './help.js';
 import { updateReady, applyUpdate } from './offline.js';
@@ -21,8 +22,9 @@ export function home() {
   const body = h('div', { class: 'tabbody' });
   const warn = /iP(ad|hone|od)/.test(navigator.userAgent) && !navigator.standalone ? h('div', { class: 'card warn' }, h('span', { text: 'Espera al aviso «Lista», pulsa Compartir › «Añadir a pantalla de inicio» y usa Atril siempre desde su icono.' })) : null;
   const update = updateReady() ? h('div', { class: 'card state-update' }, h('span', { class: 'grow', text: 'Hay una versión nueva de Atril.' }), h('button', { class: 'main', click: applyUpdate }, 'Actualizar ahora')) : null;
-  clear(root).appendChild(h('div', { class: 'screen col' }, h('div', { class: 'tabs' }, tab('lib', 'Partituras'), tab('con', 'Conciertos'), tab('set', 'Opciones'), tab('help', 'Ayuda')), warn, update, body));
-  if (st.tab === 'con') concertsTab(body, root, home);
+  clear(root).appendChild(h('div', { class: 'screen col' }, h('div', { class: 'tabs' }, tab('lib', 'Partituras'), tab('ens', 'Ensayos'), tab('con', 'Conciertos'), tab('set', 'Opciones'), tab('help', 'Ayuda')), warn, update, body));
+  if (st.tab === 'ens') groupsTab(body, root, home);
+  else if (st.tab === 'con') concertsTab(body, root, home);
   else if (st.tab === 'set') settingsTab(body, root, home);
   else if (st.tab === 'help') helpTab(body, () => setTab('lib'));
   else libraryTab(body);
@@ -137,6 +139,7 @@ function libraryTab(body) {
     const ids = Object.keys(st.sel).filter((i) => lib.docs[i]), off = !ids.length, done = () => { st.sel = null; home(); };
     foot.appendChild(h('span', { class: 'grow', text: ids.length + ' elegidas' }));
     foot.appendChild(h('button', { disabled: off, click: () => moveDocs(ids, done) }, 'Mover'));
+    foot.appendChild(h('button', { disabled: off, click: () => toGroup(ids, done) }, 'A un ensayo'));
     foot.appendChild(h('button', { disabled: off, click: () => toConcert(ids, done) }, 'A un concierto'));
     foot.appendChild(h('button', { disabled: off, click: () => addTag(ids, done) }, 'Etiquetar'));
     foot.appendChild(h('button', { class: 'danger', disabled: off, click: () => delDocs(ids, done) }, 'Borrar'));
@@ -169,6 +172,7 @@ function docMenu(d) {
     { text: 'Abrir', fn: () => read(d) },
     { text: 'Editar nombre, compositor y etiquetas', fn: () => edit(d) },
     { text: 'Mover a otra carpeta', fn: () => moveDocs([d.id], home) },
+    { text: 'Añadir a un ensayo', fn: () => toGroup([d.id], home) },
     { text: 'Añadir a un concierto', fn: () => toConcert([d.id], home) },
     { text: 'Información', fn: () => modal(d.name, h('div', null, h('p', { text: 'Tamaño: ' + mb(d.size) }), h('p', { text: 'Páginas: ' + (d.pages || '—') }), h('p', { text: 'Añadida: ' + new Date(d.added).toLocaleDateString('es-ES') }), __WEB__ ? null : h('p', { text: 'Origen en el PC: ' + (d.src || '—') })), []) },
     { text: 'Borrar del iPad', danger: true, fn: () => delDocs([d.id], home) },
@@ -211,8 +215,17 @@ function toConcert(ids, done) {
     return change('concerts', v, { items: c.items.concat(add) }).then(() => { toast(add.length ? 'Añadido a «' + c.name + '».' : 'Ya estaba en «' + c.name + '».'); done(); });
   }).catch(oops);
 }
+function toGroup(ids, done) {
+  const l = list('groups').sort(byName).map((g) => ({ v: g.id, text: g.name }));
+  elegir('Añadir a un ensayo', [{ v: '+', text: '＋ Ensayo nuevo' }].concat(l)).then((v) => {
+    if (!v) return null;
+    if (v === '+') { newGroup(ids, done); return null; }
+    const g = lib.groups[v], add = ids.filter((i) => g.items.indexOf(i) < 0);
+    return change('groups', v, { items: g.items.concat(add) }).then(() => { toast(add.length ? 'Añadido a «' + g.name + '».' : 'Ya estaba en «' + g.name + '».'); done(); });
+  }).catch(oops);
+}
 function delDocs(ids, done) {
   const n = ids.length;
-  confirmar(n === 1 ? 'Borrar partitura' : 'Borrar ' + n + ' partituras', (n === 1 ? '«' + lib.docs[ids[0]].name + '» se' : 'Se') + ' borrará del iPad con sus anotaciones y saldrá de los conciertos. No se puede deshacer.', 'Borrar', true)
+  confirmar(n === 1 ? 'Borrar partitura' : 'Borrar ' + n + ' partituras', (n === 1 ? '«' + lib.docs[ids[0]].name + '» se' : 'Se') + ' borrará del iPad con sus anotaciones y saldrá de los ensayos y conciertos. No se puede deshacer.', 'Borrar', true)
     .then((y) => (y ? removeDocs(ids).then(done) : null)).catch(oops);
 }

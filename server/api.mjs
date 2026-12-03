@@ -119,7 +119,7 @@ export function crearApi(cfg, log = console.log) {
   function guardarCopia(body) {
     let d;
     try { d = JSON.parse(body.toString('utf8')); } catch { throw new Err(400, 'La copia no es JSON'); }
-    if (!d || d.formato !== 'atril-copia' || d.version !== 1) throw new Err(400, 'No es una copia de Atril');
+    if (!d || d.formato !== 'atril-copia' || (d.version !== 1 && d.version !== 2)) throw new Err(400, 'No es una copia de Atril');
     if (ocupado() + body.length > maxTotal) throw new Err(507, 'La carpeta de copias está llena');
     const t = new Date(), z = (n) => String(n).padStart(2, '0');
     const b = `copia-${t.getFullYear()}${z(t.getMonth() + 1)}${z(t.getDate())}-${z(t.getHours())}${z(t.getMinutes())}${z(t.getSeconds())}`;

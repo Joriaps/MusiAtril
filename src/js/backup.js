@@ -8,11 +8,12 @@ import { MAX_ITEMS, MAX_POINTS } from './notes.js';
 export const MAX_JSON = 20 * 1048576;
 
 export function build() {
-  return db.tx(['docs', 'folders', 'concerts', 'notes'], 'readonly', (s, set) => {
-    const o = { formato: 'atril-copia', version: 1, fecha: new Date().toISOString(), docs: [], folders: [], concerts: [], notes: {} };
+  return db.tx(['docs', 'folders', 'concerts', 'groups', 'notes'], 'readonly', (s, set) => {
+    const o = { formato: 'atril-copia', version: 2, fecha: new Date().toISOString(), docs: [], folders: [], concerts: [], groups: [], notes: {} };
     db.each(s.docs, null, (k, v) => { const d = Object.assign({}, v); delete d.blob; o.docs.push(d); });
     db.each(s.folders, null, (k, v) => o.folders.push(v));
     db.each(s.concerts, null, (k, v) => o.concerts.push(v));
+    db.each(s.groups, null, (k, v) => o.groups.push(v));
     db.each(s.notes, null, (k, v) => { o.notes[k] = v; });
     set(o);
   });
@@ -78,7 +79,8 @@ export function validate(text) {
   let j;
   try { j = JSON.parse(text); } catch (e) { bad('no es un archivo de copia'); }
   obj(j, 'formato');
-  if (j.formato !== 'atril-copia' || j.version !== 1) bad('formato o versión');
+  // La versión 1 (sin ensayos) se sigue aceptando.
+  if (j.formato !== 'atril-copia' || (j.version !== 1 && j.version !== 2)) bad('formato o versión');
   const o = {
     docs: arr(j.docs, 20000, 'partituras').map(doc),
     folders: arr(j.folders, 5000, 'carpetas').map((f) => { obj(f, 'carpeta'); return { id: id(f.id, 'carpeta'), name: str(f.name, 120, 'carpeta'), parent: ref(f.parent, 'carpeta') }; }),
@@ -88,10 +90,18 @@ export function validate(text) {
       if (date && !/^\d{4}-\d{2}-\d{2}$/.test(date)) bad('fecha');
       return { id: id(c.id, 'concierto'), name: str(c.name, 120, 'concierto'), date, place: str(c.place, 120, 'lugar'), items: arr(c.items, 2000, 'obras').map((x) => id(x, 'obra')) };
     }),
+    groups: arr(j.groups || [], 2000, 'ensayos').map((g) => {
+      obj(g, 'ensayo');
+      const o = { id: id(g.id, 'ensayo'), name: str(g.name, 120, 'ensayo'), items: arr(g.items, 2000, 'obras').map((x) => id(x, 'obra')) };
+      ['when', 'place', 'director', 'voice', 'desc'].forEach((k) => { o[k] = str(g[k] || '', 500, 'datos del ensayo'); });
+      o.extra = arr(g.extra || [], 30, 'datos del ensayo').map((e) => { obj(e, 'dato'); return { k: str(e.k, 60, 'dato'), v: str(e.v, 500, 'dato') }; });
+      return o;
+    }),
     notes: [],
   };
   const docs = uniq(o.docs, 'partitura'), fs = uniq(o.folders, 'carpeta');
   uniq(o.concerts, 'concierto');
+  const gs = uniq(o.groups, 'ensayo');
   const hs = Object.create(null);
   o.docs.forEach((d) => { if (hs[d.hash]) bad('PDF repetido'); hs[d.hash] = 1; if (d.folder && !fs[d.folder]) d.folder = ''; });
   o.folders.forEach((f) => {
@@ -100,16 +110,18 @@ export function validate(text) {
     for (let x = f; x && x.parent; x = fs[x.parent]) if (++n > 50) bad('carpetas en bucle');
   });
   o.concerts.forEach((c) => { c.items = c.items.filter((x) => docs[x]); });
+  o.groups.forEach((g) => { g.items = g.items.filter((x) => docs[x]); });
   let points = 0;
   const keys = Object.keys(obj(j.notes, 'anotaciones'));
   if (keys.length > 50000) bad('anotaciones');
   keys.forEach((k) => {
-    const m = /^([a-z0-9]{6,40})\/([1-9]\d{0,4})$/.exec(k);
+    const m = /^([a-z0-9]{6,40})\/(?:([a-z0-9]{6,40})\/)?([1-9]\d{0,4})$/.exec(k);
     if (!m) bad('anotaciones');
     const l = arr(j.notes[k], MAX_ITEMS, 'anotaciones').map(item);
     l.forEach((n) => { points += n.p.length; });
     if (points > 3000000) bad('demasiadas anotaciones');
-    if (docs[m[1]] && l.length) o.notes.push({ id: m[1], page: m[2], l });
+    // Las de un ensayo solo entran si el ensayo viene en la copia.
+    if (docs[m[1]] && l.length && (!m[2] || gs[m[2]])) o.notes.push({ id: m[1], g: m[2] || '', page: m[3], l });
   });
   return o;
 }
@@ -133,12 +145,13 @@ export function restore(o) {
   const merged = Object.assign({}, lib.folders);
   o.folders.forEach((f) => { merged[f.id] = f; });
   o.folders.forEach((f) => { let n = 0; for (let x = f; x && x.parent; x = merged[x.parent]) if (++n > 100) { f.parent = ''; break; } });
-  return db.tx(['docs', 'folders', 'concerts', 'notes'], 'readwrite', (s) => {
+  return db.tx(['docs', 'folders', 'concerts', 'groups', 'notes'], 'readwrite', (s) => {
     // Se sustituyen solo las páginas que trae la copia: lo anotado en otras se conserva.
     puts.forEach((d) => s.docs.put(d, d.id));
     o.folders.forEach((f) => s.folders.put(f, f.id));
     o.concerts.forEach((c) => s.concerts.put(Object.assign({}, c, { items: c.items.map((x) => map[x]) }), c.id));
-    o.notes.forEach((n) => s.notes.put(n.l, map[n.id] + '/' + n.page));
+    o.groups.forEach((g) => s.groups.put(Object.assign({}, g, { items: g.items.map((x) => map[x]) }), g.id));
+    o.notes.forEach((n) => s.notes.put(n.l, map[n.id] + '/' + (n.g ? n.g + '/' : '') + n.page));
   }).then(load).then(() => ({ docs: puts.length, missing: list('docs').filter((d) => !d.blob), had: local.length }));
 }
 

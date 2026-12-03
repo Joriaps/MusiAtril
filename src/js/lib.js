@@ -1,19 +1,19 @@
 // Biblioteca en memoria (fichas pequeñas) + guardado. Los PDFs nunca pasan por aquí enteros.
 import * as db from './db.js';
 
-export const lib = { docs: {}, folders: {}, concerts: {}, prefs: {} };
+export const lib = { docs: {}, folders: {}, concerts: {}, groups: {}, prefs: {} };
 // hints: veces que el lector ha enseñado dónde tocar (se deja de enseñar a la tercera).
 const PREFS = { sort: 'name', fit: 'page', night: 0, maxMB: 300, pen: null, hand: 'finger', radius: 0, backup: 0, hints: 0 };
 
 export function load() {
-  return db.tx(['docs', 'folders', 'concerts', 'meta'], 'readonly', (s, set) => {
-    const o = { docs: {}, folders: {}, concerts: {}, prefs: {} };
-    ['docs', 'folders', 'concerts'].forEach((n) => db.each(s[n], null, (k, v) => { o[n][k] = v; }));
+  return db.tx(['docs', 'folders', 'concerts', 'groups', 'meta'], 'readonly', (s, set) => {
+    const o = { docs: {}, folders: {}, concerts: {}, groups: {}, prefs: {} };
+    ['docs', 'folders', 'concerts', 'groups'].forEach((n) => db.each(s[n], null, (k, v) => { o[n][k] = v; }));
     const r = s.meta.get('prefs');
     r.onsuccess = () => { o.prefs = r.result || {}; };
     set(o);
   }).then((o) => {
-    lib.docs = o.docs; lib.folders = o.folders; lib.concerts = o.concerts;
+    lib.docs = o.docs; lib.folders = o.folders; lib.concerts = o.concerts; lib.groups = o.groups;
     lib.prefs = {};
     Object.keys(PREFS).forEach((k) => { lib.prefs[k] = k in o.prefs ? o.prefs[k] : PREFS[k]; });
   });
@@ -53,7 +53,7 @@ export function docByHash(hash) { return list('docs').filter((d) => d.hash === h
 export function removeDocs(ids) {
   const set = {};
   ids.forEach((i) => { set[i] = true; });
-  return db.tx(['docs', 'chunks', 'notes', 'concerts'], 'readwrite', (s) => {
+  return db.tx(['docs', 'chunks', 'notes', 'concerts', 'groups'], 'readwrite', (s) => {
     ids.forEach((id) => {
       const d = lib.docs[id];
       s.docs.delete(id);
@@ -63,9 +63,43 @@ export function removeDocs(ids) {
     list('concerts').forEach((c) => {
       if (c.items.some((i) => set[i])) s.concerts.put(Object.assign({}, c, { items: c.items.filter((i) => !set[i]) }), c.id);
     });
+    list('groups').forEach((g) => {
+      if (g.items.some((i) => set[i])) s.groups.put(Object.assign({}, g, { items: g.items.filter((i) => !set[i]) }), g.id);
+    });
   }).then(() => {
     ids.forEach((id) => { delete lib.docs[id]; });
     list('concerts').forEach((c) => { c.items = c.items.filter((i) => !set[i]); });
+    list('groups').forEach((g) => { g.items = g.items.filter((i) => !set[i]); });
+  });
+}
+
+// Borrar un ensayo borra sus anotaciones propias (clave docId/idEnsayo/página), no las partituras.
+export function removeGroup(id) {
+  const mid = '/' + id + '/';
+  return db.tx(['groups', 'notes'], 'readwrite', (s) => {
+    s.groups.delete(id);
+    db.each(s.notes, null, (k, v, c) => { if (String(k).indexOf(mid) > 0) c.delete(); });
+  }).then(() => { delete lib.groups[id]; });
+}
+
+// Copia las anotaciones de una partitura de un sitio a otro ('' = las de «Partituras»; si no, id de ensayo).
+// replace: borra antes las del destino; si no, se añaden a las que ya tenga. Devuelve las páginas copiadas.
+export function copyNotes(docId, from, to, replace) {
+  const key = (scope, page) => docId + '/' + (scope ? scope + '/' : '') + page;
+  const re = (scope) => new RegExp('^' + docId + '/' + (scope ? scope + '/' : '') + '(\\d+)$');
+  const src = re(from), dst = re(to);
+  return db.tx(['notes'], 'readwrite', (s, set) => {
+    const have = {}, got = {};
+    db.each(s.notes, db.prefix(docId), (k, v, c) => {
+      let m = dst.exec(k);
+      if (m) { if (replace) c.delete(); else have[m[1]] = v; }
+      m = src.exec(k);
+      if (m) got[m[1]] = v;
+    }, () => {
+      const pages = Object.keys(got);
+      pages.forEach((p) => s.notes.put((have[p] || []).concat(got[p]).slice(-3000), key(to, p)));
+      set(pages.length);
+    });
   });
 }
 

@@ -55,7 +55,7 @@ function detail(root, id, home) {
     h('div', { class: 'head' }, h('button', { click: home }, '‹ Conciertos'), h('h1', { class: 'grow', text: c.name })),
     h('p', { class: 'sub', text: [day(c.date), c.place].filter(Boolean).join(' · ') || 'Sin fecha ni lugar' }),
     h('div', { class: 'tools' }, h('button', { class: 'main', disabled: !c.items.length, click: () => play(root, id, 0, 1, again) }, '▶ Tocar el concierto'),
-      h('button', { click: () => picker(id, again) }, 'Añadir obras'), h('button', { click: () => edit(c, again) }, 'Cambiar nombre o fecha')), rows));
+      h('button', { click: () => picker('concerts', id, again) }, 'Añadir obras'), h('button', { click: () => edit(c, again) }, 'Cambiar nombre o fecha')), rows));
   c.items.forEach((docId, i) => {
     const d = lib.docs[docId], grip = h('span', { class: 'grip', text: '≡' });
     const quitar = () => confirmar('Quitar del concierto', '«' + (d ? d.name : 'Partitura borrada') + '» sale de este concierto. La partitura no se borra.', 'Quitar')
@@ -78,7 +78,7 @@ function detail(root, id, home) {
 }
 
 // Reordenar con el dedo (o el ratón) desde el asa.
-function sortable(grip, row, rows, from, n, done) {
+export function sortable(grip, row, rows, from, n, done) {
   let y0 = 0, top0 = 0, on = false, to = from, lastY = 0, timer = 0;
   const hgt = () => row.offsetHeight + 6;
   const place = () => {
@@ -119,19 +119,21 @@ function sortable(grip, row, rows, from, n, done) {
   });
 }
 
-function picker(id, done) {
+// Elegir obras para un concierto o un ensayo (store: 'concerts' o 'groups').
+export function picker(store, id, done) {
+  const where = store === 'groups' ? 'ya está en el ensayo' : 'ya está en el concierto';
   const sel = [], rows = h('div', { class: 'rows' }), q = h('input', { type: 'text', class: 'search', placeholder: 'Buscar', autocomplete: 'off', autocorrect: 'off' });
   const draw = () => {
     clear(rows);
     filterDocs(q.value, '').forEach((d) => {
-      const has = lib.concerts[id].items.indexOf(d.id) >= 0;
+      const has = lib[store][id].items.indexOf(d.id) >= 0;
       const cb = h('input', { type: 'checkbox', disabled: has, onchange: () => { const i = sel.indexOf(d.id); if (cb.checked && i < 0) sel.push(d.id); else if (!cb.checked && i >= 0) sel.splice(i, 1); } });
       cb.checked = has || sel.indexOf(d.id) >= 0;
-      rows.appendChild(h('label', { class: 'item' + (has ? ' dim' : '') }, cb, h('span', { class: 'grow' }, h('b', { text: d.name }), h('small', { text: has ? 'ya está en el concierto' : d.composer || '' }))));
+      rows.appendChild(h('label', { class: 'item' + (has ? ' dim' : '') }, cb, h('span', { class: 'grow' }, h('b', { text: d.name }), h('small', { text: has ? where : d.composer || '' }))));
     });
     if (!rows.firstChild) rows.appendChild(h('p', { text: 'No hay partituras.' }));
   };
   q.addEventListener('input', draw);
   draw();
-  modal('Añadir obras', h('div', null, q, rows), [{ text: 'Cancelar', fn: () => null }, { text: 'Añadir', class: 'main', fn: () => { change('concerts', id, { items: lib.concerts[id].items.concat(sel) }).then(done, oops); } }]);
+  modal('Añadir obras', h('div', null, q, rows), [{ text: 'Cancelar', fn: () => null }, { text: 'Añadir', class: 'main', fn: () => { change(store, id, { items: lib[store][id].items.concat(sel) }).then(done, oops); } }]);
 }

@@ -90,7 +90,7 @@ try {
   check(await has('elígelas en Archivos'), 'biblioteca vacía explica cómo añadir partituras');
   check(!(await has('Importar desde el PC')), 'sin «Importar desde el PC»');
   check(await page.evaluate(() => !!document.querySelector('label.btn.main input[type=file][multiple]') && document.querySelector('label.btn.main').textContent.includes('Añadir partituras')), '«＋ Añadir partituras» es el botón principal y admite varios PDF');
-  check(await page.evaluate(() => [...document.querySelectorAll('.tab')].map((t) => t.textContent).join('|') === 'Partituras|Conciertos|Opciones|Ayuda'), 'pestañas: Partituras, Conciertos, Opciones y Ayuda');
+  check(await page.evaluate(() => [...document.querySelectorAll('.tab')].map((t) => t.textContent).join('|') === 'Partituras|Ensayos|Conciertos|Opciones|Ayuda'), 'pestañas: Partituras, Ensayos, Conciertos, Opciones y Ayuda');
   await click('Ayuda', '.tab');
   await text('Nada se borra sin preguntarte antes.');
   check(await has('Toca en la parte derecha de la página para pasar'), 'la ayuda explica cómo pasar página');

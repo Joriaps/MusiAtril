@@ -12,11 +12,14 @@ export const TEXT = [0.018, 0.026, 0.038, 0.055];
 export const ERASE = [0.008, 0.018, 0.04];
 export const MAX_ITEMS = 3000, MAX_POINTS = 4000;
 
-export function loadNotes(id, page) {
-  return db.get('notes', id + '/' + page).then((l) => (Array.isArray(l) ? l : []));
+// scope: '' para las anotaciones generales; el id de un ensayo para las de ese ensayo.
+export const noteKey = (id, page, scope) => id + '/' + (scope ? scope + '/' : '') + page;
+export function loadNotes(id, page, scope) {
+  return db.get('notes', noteKey(id, page, scope)).then((l) => (Array.isArray(l) ? l : []));
 }
-export function saveNotes(id, page, l) {
-  return l.length ? db.put('notes', id + '/' + page, l) : db.del('notes', id + '/' + page);
+export function saveNotes(id, page, l, scope) {
+  const k = noteKey(id, page, scope);
+  return l.length ? db.put('notes', k, l) : db.del('notes', k);
 }
 
 const round = (v) => Math.round(v * 10000) / 10000;
@@ -84,8 +87,8 @@ function near(it, u, v, ratio, r) {
 
 // Edita las anotaciones de un hueco del lector. tool() devuelve {t, c, w}.
 export class NoteLayer {
-  constructor(slot, docId, tool, onChange, onError) {
-    this.slot = slot; this.docId = docId; this.tool = tool; this.onChange = onChange; this.onError = onError;
+  constructor(slot, docId, tool, onChange, onError, scope) {
+    this.slot = slot; this.docId = docId; this.scope = scope || ''; this.tool = tool; this.onChange = onChange; this.onError = onError;
     this.items = slot.notes; this.undoList = []; this.redoList = []; this.cur = null;
   }
 
@@ -95,7 +98,7 @@ export class NoteLayer {
     if (!keep) { this.undoList.push(this.items); if (this.undoList.length > 60) this.undoList.shift(); this.redoList = []; }
     this.items = this.slot.notes = items;
     this.paint();
-    saveNotes(this.docId, this.slot.n, items).catch(this.onError);
+    saveNotes(this.docId, this.slot.n, items, this.scope).catch(this.onError);
     this.onChange();
   }
   undo() { if (this.undoList.length) { this.redoList.push(this.items); this.set(this.undoList.pop(), true); } }
@@ -169,7 +172,7 @@ export class NoteLayer {
     const t = this.tool();
     const input = h('input', { type: 'text', maxlength: '60', autocomplete: 'off', autocapitalize: 'none', autocorrect: 'off' });
     const keys = h('div', { class: 'keys' });
-    ['1', '2', '3', '4', '5', '0', 'p', 'i', 'm', 'a', 'V', '⊓', 'f', 'mf', 'cresc.', 'rit.'].forEach((k) => keys.appendChild(h('button', { click: () => { input.value += k; } }, k)));
+    ['1', '2', '3', '4', '5', '0', 'p', 'i', 'm', 'a', 'V', '⊓', 'f', 'mf', 'cresc.', 'dim.', 'rit.'].forEach((k) => keys.appendChild(h('button', { click: () => { input.value += k; } }, k)));
     const add = () => {
       const s = input.value.trim();
       if (s) this.set(this.items.concat([{ t: 'text', c: t.c, w: t.w, p, s }]));

@@ -3,6 +3,7 @@ import { load, lib } from './lib.js';
 import * as db from './db.js';
 import { start, home, read } from './library.js';
 import { play } from './concerts.js';
+import { playGroup } from './rehearsals.js';
 import { sweep } from './importer.js';
 import { watchOffline } from './offline.js';
 
@@ -38,6 +39,7 @@ load().then(() => {
 }).then((s) => {
   // Si iOS cerró la app con una partitura abierta, se vuelve a ella.
   if (s && s.concert && lib.concerts[s.concert]) play(root, s.concert, s.index || 0, s.page || 1, home);
+  else if (s && s.group && lib.groups[s.group]) playGroup(root, s.group, s.index || 0, s.page || 1, home);
   else if (s && lib.docs[s.doc] && lib.docs[s.doc].blob) read(lib.docs[s.doc], s.page);
   else home();
 }).catch((e) => {

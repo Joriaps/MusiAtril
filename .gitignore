@@ -1,0 +1,6 @@
+node_modules/
+dist/
+partituras/
+copias/
+test/tmp/
+test/tmp-web/

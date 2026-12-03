@@ -31,6 +31,13 @@ export function helpTab(body, toLibrary) {
     'Con la partitura abierta, toca en el centro y pulsa «Anotar».',
     'Elige Lápiz, Resaltar o Texto y escribe con el dedo o con el lápiz. Si te equivocas, pulsa «Deshacer».',
     'Cuando acabes, pulsa «Listo». Se guarda solo.');
+  sec('Ensayos',
+    'En «Ensayos» puedes hacer una carpeta por cada coral o grupo y meter en ella sus obras. Una misma partitura puede estar en varios ensayos sin ocupar más espacio.',
+    'Para meter una partitura, en «Partituras» pulsa «Más» en ella y luego «Añadir a un ensayo». O entra en el ensayo y pulsa «Añadir obras».',
+    'Lo que anotes con la partitura abierta desde un ensayo se queda solo en ese ensayo. Así, cada director puede tener sus marcas.',
+    'Si la misma partitura está en otro ensayo, puedes traer sus anotaciones: dentro del ensayo pulsa «Más» en la obra y luego «Copiar anotaciones de otro ensayo».',
+    'En «Cambiar nombre y datos» puedes apuntar el día del ensayo, el lugar, el director, tu voz y cualquier otro dato con «Añadir otro dato».',
+    'Al terminar una obra, Atril pasa sola a la siguiente del ensayo. «Otra obra» salta a cualquiera de ellas.');
   sec('Conciertos',
     'En «Conciertos» puedes juntar las obras de un concierto en su orden.',
     'Pulsa «Tocar» y, al terminar cada obra, Atril pasa sola a la siguiente.',
@@ -38,7 +45,7 @@ export function helpTab(body, toLibrary) {
     'Mientras tocas, toca en el centro de la página: «Otra obra» salta a otra obra y «Ir a página» a una página de la obra que estás tocando.');
   sec('Copia de seguridad',
     'Si el iPad se queda sin espacio, puede borrar los datos de Atril. Por eso conviene guardar una copia de vez en cuando y siempre antes de un concierto.',
-    __WEB__ ? 'Ve a «Opciones» y pulsa «Guardar copia en el iPad». Guarda carpetas, conciertos y anotaciones, pero no los PDFs: no los borres de Drive.'
+    __WEB__ ? 'Ve a «Opciones» y pulsa «Guardar copia en el iPad». Guarda carpetas, ensayos, conciertos y anotaciones, pero no los PDFs: no los borres de Drive.'
       : 'Ve a «Opciones» y pulsa «Copia completa al PC» con el ordenador encendido.');
   sec('Si algo no va bien',
     'Cierra Atril y vuelve a abrirla desde su icono. Tus partituras y anotaciones no se pierden.');

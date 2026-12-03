@@ -1,8 +1,8 @@
 // IndexedDB. Solo callbacks dentro de cada transacción: en Safari 10 las promesas no la
 // mantienen abierta. Los PDFs van troceados como ArrayBuffer (los Blob fallan en iOS 10).
 export const CHUNK = 524288;
-const NAME = 'atril', VERSION = 1;
-export const STORES = ['docs', 'folders', 'concerts', 'notes', 'chunks', 'imports', 'meta'];
+const NAME = 'atril', VERSION = 2;
+export const STORES = ['docs', 'folders', 'concerts', 'groups', 'notes', 'chunks', 'imports', 'meta'];
 let opening = null;
 
 export function open() {
