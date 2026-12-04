@@ -53,10 +53,11 @@ export function docByHash(hash) { return list('docs').filter((d) => d.hash === h
 export function removeDocs(ids) {
   const set = {};
   ids.forEach((i) => { set[i] = true; });
-  return db.tx(['docs', 'chunks', 'notes', 'concerts', 'groups'], 'readwrite', (s) => {
+  return db.tx(['docs', 'chunks', 'notes', 'concerts', 'groups', 'meta'], 'readwrite', (s) => {
     ids.forEach((id) => {
       const d = lib.docs[id];
       s.docs.delete(id);
+      s.meta.delete('musica/' + id); // notas leídas para escuchar
       s.notes.delete(db.prefix(id));
       if (d && d.blob) s.chunks.delete(db.prefix(d.blob));
     });

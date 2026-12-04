@@ -141,3 +141,13 @@ button.more { flex: none; min-height: 50px; padding: 6px 18px; font-size: 18px; 
 .cropfoot { position: absolute; z-index: 6; left: 0; right: 0; bottom: 20px; text-align: center; }
 .cropfoot button { margin: 0 6px; }
 .hidden { display: none !important; }
+/* Reproductor */
+.player { max-height: 58%; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+.prow { display: flex; flex-wrap: wrap; align-items: center; margin: 4px 0; }
+.prow > * { margin: 3px 4px; }
+.prow small { color: #5c5240; }
+.pv { display: inline-flex; align-items: center; margin: 3px 8px 3px 0; }
+.pv button { margin: 0 2px 0 0; }
+.ppos { min-width: 130px; font-size: 22px; font-variant-numeric: tabular-nums; }
+.pnum { min-width: 44px; text-align: center; font-size: 22px; }
+.pmsg { font-size: 20px; font-weight: bold; }

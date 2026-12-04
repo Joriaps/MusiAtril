@@ -6,6 +6,7 @@ import { lib, pref, setPage, change } from './lib.js';
 import * as db from './db.js';
 import { loadNotes, redraw, NoteLayer, COLORS, MARKS, PEN, MARK, TEXT, ERASE, penTouch } from './notes.js';
 import { adjustPanel } from './adjust.js';
+import { playerPanel } from './player.js';
 import { toast, oops, modalOpen, elegir, acciones } from './ui.js';
 
 // o: {list: [idDoc], index, concert, group, title, page, onExit}
@@ -52,6 +53,7 @@ export function openReader(root, o) {
   function hideBar() { clearTimeout(barTimer); if (!annot && !panel && !crop) bar.classList.add('hidden'); }
   function moreMenu() {
     acciones('Más opciones', [
+      { text: '♪ Escuchar la partitura (voces, velocidad)', fn: openPlayer },
       { text: 'Mejorar la imagen (brillo, recortar, girar)', fn: openAdjust },
       { text: 'Cambiar la vista (página entera, al ancho, dos páginas)', fn: pickFit },
       { text: lib.prefs.night ? 'Quitar el modo noche' : 'Modo noche (fondo negro)', fn: night },
@@ -373,6 +375,18 @@ export function openReader(root, o) {
       preview: (adj, all) => { if (shown) shown.slots.forEach((s, i) => { const own = doc().adj && doc().adj.pages && doc().adj.pages[s.n]; if (!i || (all && !own)) filter(s, adj); }); },
       redraw: () => show(true),
       crop: (on) => { crop = on; bar.classList.toggle('hidden', on); show(true); },
+      close: closePanel,
+    });
+  }
+  // --- escuchar: lee las notas del PDF y las hace sonar
+  function openPlayer() {
+    if (panel) closePanel();
+    if (!pdf) return;
+    if (annot) toggleAnnot();
+    panel = playerPanel(view, {
+      pdf: () => pdf, doc,
+      // Pasar página mientras suena: solo si la página que toca no está ya a la vista.
+      goPage: (n) => { if (dead || !pdf || n < 1 || n > pdf.pages || (n >= page && n < page + step())) return; page = n; offset = 0; show(); },
       close: closePanel,
     });
   }
