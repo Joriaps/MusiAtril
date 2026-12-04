@@ -68,7 +68,9 @@ function buildPage(pg, tc, g) {
   music.forEach((m) => { if ([...m.it.str].some((ch) => { const c = ch.codePointAt(0); return c > 0xFF && c < 0xF000 && !(c >= 0x300 && c <= 0x36F); })) macFonts[m.fn] = true; });
   music.forEach(({ it, fn }) => {
     const chars = [...recompose(it.str)], size = Math.hypot(it.transform[0], it.transform[1]), n = chars.length || 1;
-    chars.forEach((ch, i) => glyphs.push({ c: code(ch, macFonts[fn]), x: it.transform[4] + (it.width / n) * i, y: it.transform[5], size, w: it.width / n, font: fn }));
+    // Fuente «Special» de Sibelius (OpusSpecial…): solo su puntillo (AA) es nota; corchetes, llaves y adornos se apartan.
+    const special = /special/i.test(fn);
+    chars.forEach((ch, i) => glyphs.push({ c: special ? (code(ch, macFonts[fn]) === 0xAA ? 0x2E : 0x100 + code(ch, macFonts[fn])) : code(ch, macFonts[fn]), x: it.transform[4] + (it.width / n) * i, y: it.transform[5], size, w: it.width / n, font: fn }));
   });
   // Un unísono a veces se dibuja dos veces en el mismo sitio: basta con uno.
   const seen = {};
@@ -112,11 +114,11 @@ function buildPage(pg, tc, g) {
   const arcs = g.fills.filter((f) => f.curve && f.x1 - f.x0 > 3 && f.y1 - f.y0 < 12).map((f) => ({ x0: f.x0, x1: f.x1, y: (f.y0 + f.y1) / 2 }))
     .concat(g.lines.filter((l) => l.curve && Math.abs(l.a[0] - l.b[0]) > 3 && Math.abs(l.a[1] - l.b[1]) < 12).map((l) => ({ x0: Math.min(l.a[0], l.b[0]), x1: Math.max(l.a[0], l.b[0]), y: (l.a[1] + l.b[1]) / 2 })));
   // Textos sueltos (para casillas 1. y 2.) y líneas horizontales cortas (corchetes de casilla).
-  const texts = tc.items.map((it) => { const fn = fontOf(it.fontName).replace(/^[A-Z]{6}\+/, ''); return { s: it.str, x: it.transform[4], y: it.transform[5], w: it.width || 0, mus: MUSIC.test(fn) && !NOTMUSIC.test(fn) }; });
+  const texts = tc.items.map((it) => { const fn = fontOf(it.fontName).replace(/^[A-Z]{6}\+/, ''); return { s: it.str, x: it.transform[4], y: it.transform[5], w: it.width || 0, rot: Math.abs(it.transform[1]) > 0.01 || Math.abs(it.transform[2]) > 0.01, mus: MUSIC.test(fn) && !NOTMUSIC.test(fn) }; });
   const hl = g.lines.filter((l) => Math.abs(l.a[1] - l.b[1]) < 0.3 && Math.abs(l.a[0] - l.b[0]) > 5).map((l) => ({ x0: Math.min(l.a[0], l.b[0]), x1: Math.max(l.a[0], l.b[0]), y: l.a[1] }));
   // Nombre de cada pentagrama: el texto a su izquierda (sin símbolos de la fuente musical), unido por líneas y con
   // espacios donde hay hueco. Cada trozo va al pentagrama más cercano.
-  const left = texts.filter((t) => t.s.trim() && !t.mus && !/[\uE000-\uF8FF]/.test(t.s));
+  const left = texts.filter((t) => t.s.trim() && !t.mus && !t.rot && !/[\uE000-\uF8FF]/.test(t.s));
   const join = (l) => {
     const rows = [];
     l.slice().sort((a, b) => b.y - a.y || a.x - b.x).forEach((t) => { const r = rows.find((q) => Math.abs(q.y - t.y) < 2); if (r) r.items.push(t); else rows.push({ y: t.y, items: [t] }); });
@@ -135,12 +137,45 @@ function buildPage(pg, tc, g) {
   return { staves, systems, glyphs, V, beams, arcs, texts, hl };
 }
 
+// Algunas partituras ocultan los pentagramas que callan: el sistema puede tener menos pentagramas.
+// Entonces cada pentagrama se reconoce por su nombre (también abreviado: «Soprano» = «S.», «Veu 1» = «v.1»)
+// frente al sistema más completo. Si todos los sistemas tienen los mismos pentagramas, cuenta la posición.
+const normName = (l) => String(l || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '');
+function sameStaff(a, b) {
+  const x = normName(a), y = normName(b);
+  if (!x || !y) return false;
+  if (x === y) return true;
+  const nx = (x.match(/\d+$/) || [''])[0], ny = (y.match(/\d+$/) || [''])[0];
+  if (nx !== ny) return false;
+  const px = x.slice(0, x.length - nx.length), py = y.slice(0, y.length - ny.length);
+  return !!px && !!py && px[0] === py[0] && (px.indexOf(py) === 0 || py.indexOf(px) === 0 || px.length <= 2 || py.length <= 2);
+}
+function staffMap(pages) {
+  const all = [].concat(...pages.map((P) => P.systems)), map = new Map();
+  if (!all.length) return map;
+  const ref = all.slice().sort((a, b) => b.length - a.length)[0];
+  all.forEach((sys) => {
+    if (sys.length === ref.length) { sys.forEach((st, k) => map.set(st, k)); return; }
+    let from = 0;
+    sys.forEach((st, k) => {
+      // Por nombre, en orden (sin volver atrás); si no hay nombre que encaje, el hueco que toque.
+      let j = -1;
+      for (let r = from; r < ref.length; r++) if (sameStaff(st.label, ref[r].label)) { j = r; break; }
+      if (j < 0) j = Math.min(ref.length - 1, Math.max(from, ref.length - (sys.length - k)));
+      map.set(st, j); from = j + 1;
+    });
+  });
+  return map;
+}
+
 function analyse(pages, opts = {}) {
+  const smap = staffMap(pages), refOf = (st, k) => (smap.has(st) ? smap.get(st) : k);
   const voices = {}; // id → [{t, dur, midi, name}]
-  let key = 0, beats = 4, beatType = 4, warn = []; const barSum = {}, repeats = [], voltas = [];
+  let key = 0, beats = 4, beatType = 4, warn = []; const barSum = {}, repeats = [], voltas = [], barReal = {};
   const timeOf = {}; // tiempo acumulado por voz
+  let first = null; // «página:sistema» del primer sistema con música
   const ACC_RE = /piano|^p\.?$|pno|organ|òrgan|teclat|acomp|guit/i, accSet = new Set();
-  pages.forEach((P) => P.systems.forEach((sys) => sys.forEach((st, k) => { if (ACC_RE.test(st.label || '')) accSet.add(k); })));
+  pages.forEach((P) => P.systems.forEach((sys) => sys.forEach((st, k) => { if (ACC_RE.test(st.label || '')) accSet.add(refOf(st, k)); })));
   // Si todo es acompañamiento (obra para piano sola), se lee como voces normales.
   if (pages.length && accSet.size >= Math.max(...pages.map((P) => Math.max(0, ...P.systems.map((x) => x.length))))) accSet.clear();
   pages.forEach((P, pi) => P.systems.forEach((sys, si) => {
@@ -149,6 +184,8 @@ function analyse(pages, opts = {}) {
     ends.forEach((t) => { count[t] = (count[t] || 0) + 1; });
     const best = Object.keys(count).map(Number).sort((a, b) => count[b] - count[a] || b - a)[0];
     const sysStart = ends.length ? best : 0, accPend = [];
+    if (first === null) first = pi + ':' + si;
+    const isFirst = first === pi + ':' + si;
     sys.forEach((st, k) => {
       const G = P.glyphs.filter((g) => g.staff === st).sort((a, b) => a.x - b.x), sp = st.sp;
       const clefs = G.filter((g) => CLEF[g.c] && g.y > st.bot - sp * 3 && g.y < st.top + sp * 3);
@@ -160,12 +197,12 @@ function analyse(pages, opts = {}) {
       const clef0 = clefs[0];
       if (clef0 && clef0.x < st.x0 + sp * 8) {
         const ks = G.filter((g) => ACC[g.c] !== undefined && ACC[g.c] !== 0 && g.x > clef0.x && g.x < firstHead - sp * 0.5 && !heads.some((h) => h.x > g.x && h.x - g.x < sp * 2.2 && Math.abs(h.y - g.y) < sp * 0.3));
-        if (ks.length && k === 0 && si === 0 && pi === 0) key = ks.length * Math.sign(ACC[ks[0].c]);
+        if (ks.length && k === 0 && isFirst) key = ks.length * Math.sign(ACC[ks[0].c]);
         ks.forEach((g) => { g.keysig = true; });
       }
       // Compás.
       const digits = G.filter((g) => g.c >= 0x30 && g.c <= 0x39 && g.x < firstHead && g.y > st.bot - sp && g.y < st.top + sp && !g.keysig);
-      if (digits.length >= 2 && pi === 0 && si === 0 && k === 0) { const up = digits.filter((d) => d.y > (st.top + st.bot) / 2), dn = digits.filter((d) => d.y <= (st.top + st.bot) / 2); if (up.length && dn.length) { beats = +up.map((d) => d.c - 0x30).join(''); beatType = +dn.map((d) => d.c - 0x30).join(''); } }
+      if (digits.length >= 2 && isFirst && k === 0) { const up = digits.filter((d) => d.y > (st.top + st.bot) / 2), dn = digits.filter((d) => d.y <= (st.top + st.bot) / 2); if (up.length && dn.length) { beats = +up.map((d) => d.c - 0x30).join(''); beatType = +dn.map((d) => d.c - 0x30).join(''); } }
       // Plica: pegada a una cabeza (arriba: a su derecha; abajo: a su izquierda). Barra de compás: de línea a línea y sin cabeza pegada.
       const isStem = (v) => heads.some((h) => { const dx = (v.x - h.x) / sp; return (dx > 1.1 && dx < 1.6 && Math.abs(v.y0 - h.y) < sp * 0.75 && v.y1 - h.y > sp) || (dx > -0.45 && dx < 0.45 && Math.abs(v.y1 - h.y) < sp * 0.75 && h.y - v.y0 > sp); });
       if (k === 0) {
@@ -209,13 +246,19 @@ function analyse(pages, opts = {}) {
         const dots = G.filter((g) => g.c === 0x2E && g.x > h.x + h.w * 0.8 && g.x < h.x + h.w + sp * 2.2 && Math.abs(g.y - h.y) < sp * 0.6 && dotOwner(g) === h).reduce((cols, g) => (cols.some((x) => Math.abs(x - g.x) < sp * 0.4) ? cols : cols.concat([g.x])), []).length; // doble puntillo = dos columnas
         const acc = G.filter((g) => ACC[g.c] !== undefined && !g.keysig && g.x < h.x && h.x - g.x < sp * 3.5 && Math.abs(g.y - h.y) < sp * 0.35).pop();
         const bar = bars.filter((b) => b < h.x).length;
-        const mk = (stem, isUp) => { let q = dur(stem, isUp); if (dots) q *= dots === 1 ? 1.5 : 1.75; return { x: h.x, clap: h.c === CLAP, d, step, q, up: isUp, sx: stem ? stem.x : null, acc: acc ? ACC[acc.c] : null, bar, y: h.y }; };
+        const mk = (stem, isUp) => { let q = dur(stem, isUp); if (dots) q *= dots === 1 ? 1.5 : 1.75; return { x: h.x, clap: h.c === CLAP, d, step, q, up: isUp, sx: stem ? stem.x : null, sy0: stem ? stem.y0 : 0, sy1: stem ? stem.y1 : 0, acc: acc ? ACC[acc.c] : null, bar, y: h.y }; };
         if (up.length && dn.length) return [mk(up[0], true), mk(dn[0], false)];
         if (up.length) return [mk(up[0], true)];
         if (dn.length) return [mk(dn[0], false)];
         return [mk(null, step < 4)];
       }));
-      const rests = G.filter((g) => REST[g.c] !== undefined).map((g) => ({ x: g.x, rest: true, w: REST[g.c] === 'W', q: REST[g.c] === 'W' ? (opts.pickup && pi === 0 && si === 0 && !bars.some((b) => b < g.x) ? opts.pickup : beats * 4 / beatType) : REST[g.c] * (G.some((d) => d.c === 0x2E && d.x > g.x && d.x < g.x + sp * 2.5 && Math.abs(d.y - g.y) < sp) ? 1.5 : 1), pos: (g.y - (st.top + st.bot) / 2) / sp }));
+      const rests = G.filter((g) => REST[g.c] !== undefined).map((g) => ({ x: g.x, rest: true, w: REST[g.c] === 'W', q: REST[g.c] === 'W' ? (opts.pickup && isFirst && !bars.some((b) => b < g.x) ? opts.pickup : beats * 4 / beatType) : REST[g.c] * (G.some((d) => d.c === 0x2E && d.x > g.x && d.x < g.x + sp * 2.5 && Math.abs(d.y - g.y) < sp) ? 1.5 : 1), pos: (g.y - (st.top + st.bot) / 2) / sp }));
+      // Acordes: una nota sin plica propia comparte la de la nota de su columna cuya plica la alcanza.
+      notes.forEach((n) => {
+        if (n.sx !== null) return;
+        const m = notes.filter((o) => o.sx !== null && Math.abs(o.x - n.x) < sp * 0.35 && n.y >= o.sy0 - sp * 0.9 && n.y <= o.sy1 + sp * 0.9)[0];
+        if (m) { n.sx = m.sx; n.up = m.up; n.sy0 = m.sy0; n.sy1 = m.sy1; n.q = m.q; }
+      });
       // Alteraciones: duran hasta la barra de compás, por posición en el pentagrama.
       const memo = {};
       notes.sort((a, b) => a.x - b.x).forEach((n) => {
@@ -228,23 +271,24 @@ function analyse(pages, opts = {}) {
         n.midi = 12 * (oct + 1) + SEMI[letter] + alt;
         n.name = NAMES[letter] + (alt > 0 ? '#'.repeat(alt) : alt < 0 ? 'b'.repeat(-alt) : '') + oct;
       });
-      if (accSet.has(k)) {
+      const kk = refOf(st, k); // la voz se identifica por su pentagrama de referencia
+      if (accSet.has(kk)) {
         const seen = {};
         // Primer compás del acompañamiento: su duración sirve para detectar la anacrusa.
-        if (pi === 0 && si === 0) {
+        if (isFirst) {
           const cols = [];
           notes.filter((n) => !bars.some((b) => b < n.x)).sort((a, b) => a.x - b.x).forEach((n) => { const c = cols.find((q) => Math.abs(q.x - n.x) < sp * 1.2); if (c) c.q = Math.min(c.q, n.q); else cols.push({ x: n.x, q: n.q }); });
           rests.filter((r) => !bars.some((b) => b < r.x) && !r.w).forEach((r) => cols.push({ x: r.x, q: r.q }));
-          if (cols.length) barSum[k + 'p|0:0:0'] = cols.reduce((a, c) => a + c.q, 0);
+          if (cols.length) { barSum[kk + 'p|' + first + ':0'] = cols.reduce((a, c) => a + c.q, 0); barReal[kk + 'p|' + first + ':0'] = 'acomp'; }
         }
-        accPend.push({ k, st, sp, bars, rests: rests.filter((r) => !r.w), notes: notes.filter((n) => { const key = Math.round(n.x) + ':' + n.d; if (seen[key]) return false; seen[key] = 1; return true; }) });
+        accPend.push({ k: kk, st, sp, bars, rests: rests.filter((r) => !r.w), notes: notes.filter((n) => { const key = Math.round(n.x) + ':' + n.d; if (seen[key]) return false; seen[key] = 1; return true; }) });
         return;
       }
       // Voces. Con plicas hacia los dos lados a la vez hay dos voces: arriba la primera, abajo la segunda.
       const near = (x1, x2) => Math.abs(x1 - x2) < sp * 1.7;
       const opp = notes.filter((n) => n.sx !== null && notes.some((m) => m.sx !== null && m.up !== n.up && near(m.x, n.x))).length;
       const two = opp > notes.length * 0.15;
-      const ids = two ? [k + 'a', k + 'b'] : [k + 'a'];
+      const ids = two ? [kk + 'a', kk + 'b'] : [kk + 'a'];
       ids.forEach((id) => { voices[id] = voices[id] || []; timeOf[id] = sysStart; });
       // Grupos: notas de la misma plica (acorde) o, sin plica, en la misma columna.
       const groups = [];
@@ -278,7 +322,7 @@ function analyse(pages, opts = {}) {
         const id = ids[i];
         lane.sort((p, q) => p.x - q.x).forEach((e, j) => {
           if (j && near(lane[j - 1].x, e.x) && sp && Math.abs(lane[j - 1].x - e.x) < sp * 0.3) return;
-          const bk = id + '|' + pi + ':' + si + ':' + bars.filter((b) => b < e.x).length; barSum[bk] = (barSum[bk] || 0) + e.q;
+          const bk = id + '|' + pi + ':' + si + ':' + bars.filter((b) => b < e.x).length; barSum[bk] = (barSum[bk] || 0) + e.q; if (e.ns || !e.w) barReal[bk] = true;
           const t = timeOf[id];
           if (e.ns) e.ns.forEach((n) => voices[id].push({ t, dur: e.q, midi: n.midi, name: n.name, pg: pi, x: n.x, y: n.y, sp, sys: si, end: st.x1 }));
           else voices[id].push({ t, dur: e.q, rest: true, w: e.w, pg: pi, sys: si, x: e.x, y: i ? st.bot - sp * 1.5 : st.top + sp * 1.5 });
@@ -335,16 +379,19 @@ function analyse(pages, opts = {}) {
   const v0 = Object.keys(voices).sort()[0], full = beats * 4 / beatType;
   const sums = Object.keys(barSum).filter((k) => k.startsWith(v0 + '|')).map((k) => barSum[k]);
   const pickup = sums.length && sums[0] < full - 0.01 ? sums[0] : 0;
-  return { voices, key, beats, beatType, warn, barSum, ties, pickup, repeats: repeats.filter((r) => r.t !== null).map((r) => ({ t: +r.t.toFixed(4), type: r.type })), voltas: voltas.filter((v) => v.t0 !== null).map((v) => ({ n: v.n, t0: +v.t0.toFixed(4), t1: +v.t1.toFixed(4) })) };
+  return { barReal, first: first || '0:0', voices, key, beats, beatType, warn, barSum, ties, pickup, repeats: repeats.filter((r) => r.t !== null).map((r) => ({ t: +r.t.toFixed(4), type: r.type })), voltas: voltas.filter((v) => v.t0 !== null).map((v) => ({ n: v.n, t0: +v.t0.toFixed(4), t1: +v.t1.toFixed(4) })) };
 }
 
 // Tempo indicado en la primera página: número de metrónomo («q = 90») o palabra (Andante…). Si no hay, 80.
 const WORDS = [[/\bgrave\b/i, 40], [/larghetto/i, 60], [/\blargo\b/i, 50], [/\blent[oe]?\b|\bslowly\b/i, 56], [/adagio/i, 66], [/andantino/i, 84], [/andante/i, 76], [/\bmoderat[oe]?\b|moderately|\bmedium\b/i, 100], [/allegretto/i, 108], [/allegro|\balegre\b|brightly/i, 126], [/vivace|\bviu\b|\bvivo\b/i, 144], [/\bpresto\b/i, 168]];
-export function tempoOf(page) {
+export function tempoOf(page, beats, beatType) {
+  const compound = beatType === 8 && beats % 3 === 0 && beats >= 6;
   const rows = {};
   page.texts.forEach((t) => { const k = Math.round(t.y); (rows[k] = rows[k] || []).push(t); });
   const lines = Object.keys(rows).map(Number).sort((a, b) => b - a).map((y) => rows[y].sort((a, b) => a.x - b.x).map((t) => t.s).join(''));
-  for (const l of lines) { const m = /(^|[^a-z])([qhe♩♪])\s*(\.?)\s*=\s*(?:ca?\.?\s*)?(\d{2,3})/i.exec(l); if (m) { const u = { q: 1, '♩': 1, h: 2, e: 0.5, '♪': 0.5 }[m[2].toLowerCase()] * (m[3] ? 1.5 : 1); return { bpm: Math.round(+m[4] * u), origen: 'metrónomo', texto: l.trim() }; } }
+  for (const l of lines) { const m = /(^|[^a-z])([qhe♩♪])\s*(\.?)\s*=\s*(?:ca?\.?\s*)?(\d{2,3})/i.exec(l); if (m) { const u = { q: 1, '♩': 1, h: 2, e: 0.5, '♪': 0.5 }[m[2].toLowerCase()] * (m[3] ? 1.5 : 1); // En 6/8, 9/8, 12/8 una «corchea = 46» tan lenta es en realidad la negra con puntillo.
+      const unit = compound && u === 0.5 && +m[4] < 72 ? 1.5 : u;
+      return { bpm: Math.round(+m[4] * unit), origen: 'metrónomo', texto: l.trim() }; } }
   // Palabra: la que aparece antes en la línea («Andante non troppo largo» es Andante).
   for (const l of lines) {
     if (l.length > 60) continue;
@@ -356,28 +403,34 @@ export function tempoOf(page) {
 // Dos pasadas: si algún pentagrama empieza con anacrusa, los silencios de compás de ese primer compás duran lo mismo.
 export function analyseAll(pages) {
   const r = analyse(pages), full = r.beats * 4 / r.beatType;
-  const firsts = Object.keys(r.voices).map((id) => r.barSum[id + '|0:0:0']).filter((v) => v !== undefined && v < full - 0.01 && v > 0);
-  return firsts.length ? analyse(pages, { pickup: Math.min(...firsts) }) : r;
+  // Anacrusa solo si todas las partes que tocan algo en el primer compás coinciden en que es corto
+  // (un silencio de compás no cuenta; el acompañamiento, estimado por columnas, solo si no hay nadie más).
+  const key = (id) => id + '|' + r.first + ':0', real = Object.keys(r.voices).filter((id) => r.barReal[key(id)] && r.barSum[key(id)] !== undefined);
+  const voices = real.filter((id) => r.barReal[key(id)] !== 'acomp'), use = voices.length ? voices : real;
+  const sums = use.map((id) => r.barSum[key(id)]);
+  if (!sums.length || sums.some((v) => v >= full - 0.01)) return r;
+  return analyse(pages, { pickup: Math.min(...sums) });
 }
 
 // Versión del lector: si cambia, se vuelven a leer las partituras guardadas.
-export const VERSION = 1;
+export const VERSION = 2;
 
 // Nombres de las voces a partir del nombre de cada pentagrama (S., A., Veu 1, Piano…).
-const ABBR = [[/^(s|sop|soprano|soprani|tiples?)\.?$/i, 'Soprano'], [/^(a|alt|alto|contralt|contralto)\.?$/i, 'Contralto'], [/^(t|ten|tenor|tenore)\.?$/i, 'Tenor'], [/^(b|bs|bajo|baix|bass|basso|bar)\.?$/i, 'Bajo'], [/^(p|pno|piano)\.?$/i, 'Piano']];
+const ABBR = [[/^(s|sop|soprano|soprani|tiples?)\.?$/i, 'Soprano'], [/^(a|c|alt|alto|contralt|contralto)\.?$/i, 'Contralto'], [/^(t|ten|tenor|tenore)\.?$/i, 'Tenor'], [/^(b|bs|bajo|baix|bass|basso|bar)\.?$/i, 'Bajo'], [/^(p|pno|piano)\.?$/i, 'Piano']];
 function nice(label) {
   const w = String(label || '').replace(/^[^\wÀ-ÿ(]+|[^\wÀ-ÿ).]+$/g, '').split(/\s+/).filter(Boolean), uniq = w.filter((x, i) => w.indexOf(x) === i).join(' ');
   for (const [re, n] of ABBR) if (re.test(uniq)) return n;
   return uniq.slice(0, 30);
 }
 function names(pages, ids, voices) {
+  const ref = [].concat(...pages.map((P) => P.systems)).sort((x, y) => y.length - x.length)[0] || [];
   // Sin nombre escrito: por la altura media de la voz.
   const median = (id) => { const m = voices[id].filter((n) => !n.rest && n.midi > 0).map((n) => n.midi).sort((a, b) => a - b); return m[Math.floor(m.length / 2)] || 60; };
-  const labelOf0 = (k) => { for (const P of pages) for (const sys of P.systems) if (sys[k] && sys[k].label) return sys[k].label; return ''; };
+  const labelOf0 = (k) => (ref[k] && ref[k].label) || '';
   const bare = ids.filter((id) => !/p$/.test(id) && !nice(labelOf0(parseInt(id, 10)))).sort((a, b) => median(b) - median(a));
   const ORDER = bare.length === 4 ? ['Soprano', 'Contralto', 'Tenor', 'Bajo'] : bare.length === 3 ? ['Soprano', 'Contralto', 'Bajo'] : null;
   const byPitch = (id) => { if (ORDER) return ORDER[bare.indexOf(id)]; const md = median(id); return md >= 67 ? 'Soprano' : md >= 60 ? 'Contralto' : md >= 53 ? 'Tenor' : 'Bajo'; };
-  const labelOf = (k) => { for (const P of pages) for (const sys of P.systems) if (sys[k] && sys[k].label) return sys[k].label; return ''; };
+  const labelOf = (k) => (ref[k] && ref[k].label) || '';
   const out = ids.map((id) => {
     const k = parseInt(id, 10), base = nice(labelOf(k)), two = ids.indexOf(k + 'a') >= 0 && ids.indexOf(k + 'b') >= 0;
     if (/p$/.test(id)) { const hands = ids.filter((x) => /p$/.test(x)); return (base || 'Acompañamiento') + (hands.length === 2 ? (hands[0] === id ? ' (mano derecha)' : ' (mano izquierda)') : ''); }
@@ -405,9 +458,13 @@ export function summarize(pages) {
   if (!pages.some((P) => P.staves.length && P.glyphs.length)) return empty;
   const r = analyseAll(pages), ids = Object.keys(r.voices).sort((a, b) => parseInt(a, 10) - parseInt(b, 10) || (a < b ? -1 : 1));
   const full = r.beats * 4 / r.beatType, ks = Object.keys(r.barSum);
-  const ok = ks.filter((k) => Math.abs(r.barSum[k] - full) < 0.01 || (r.pickup && /\|0:0:0$/.test(k) && Math.abs(r.barSum[k] - r.pickup) < 0.01)).length;
-  const nm = names(pages, ids, r.voices), tempo = tempoOf(pages[0]);
+  const ok = ks.filter((k) => Math.abs(r.barSum[k] - full) < 0.01 || (r.pickup && k.endsWith('|' + r.first + ':0') && Math.abs(r.barSum[k] - r.pickup) < 0.01)).length;
+  const nm = names(pages, ids, r.voices), tempo = tempoOf(pages.filter((P) => P.systems.length)[0] || pages[0], r.beats, r.beatType);
   const voces = ids.map((id, i) => ({ nombre: nm[i], acomp: /p$/.test(id), notas: r.voices[id].filter((n) => !n.rest).map((n) => [Math.round(n.t * 10000) / 10000, Math.round(n.dur * 10000) / 10000, n.midi, n.pg + 1]) })).filter((v) => v.notas.length);
   if (!voces.length) return empty;
-  return { version: VERSION, compas: [r.beats, r.beatType], anacrusa: r.pickup, repes: r.repeats, casillas: r.voltas, tempo, bpm: tempo.bpm, fiable: ks.length ? Math.round(ok / ks.length * 100) : 0, voces };
+  // Dónde empieza cada compás (sirve aunque cambie el compás o haya anacrusa): según la voz con más compases.
+  const longest = ids.filter((id) => !/p$/.test(id)).map((id) => ks.filter((k) => k.indexOf(id + '|') === 0)).sort((a, b) => b.length - a.length)[0] || [];
+  const barras = [];
+  longest.reduce((t, k) => { barras.push(Math.round(t * 10000) / 10000); return t + r.barSum[k]; }, 0);
+  return { version: VERSION, barras, primerCompas: r.pickup ? 0 : 1, compas: [r.beats, r.beatType], anacrusa: r.pickup, repes: r.repeats, casillas: r.voltas, tempo, bpm: tempo.bpm, fiable: ks.length ? Math.round(ok / ks.length * 100) : 0, voces };
 }

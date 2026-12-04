@@ -41,16 +41,19 @@ export function playerPanel(view, o) {
     score.porCompas = score.compas[0] * 4 / score.compas[1];
     score.ana = score.anacrusa || 0;
     score.fin = Math.max.apply(null, score.voces.map((v) => { const n = v.notas[v.notas.length - 1]; return n[0] + n[1]; }));
-    score.compases = Math.max(1, Math.ceil((score.fin - score.ana) / score.porCompas - 0.01));
+    // Compases: con la lista del lector (cambios de compás incluidos); si no la hay, por el compás inicial.
+    score.uno = score.primerCompas === 0 || score.ana ? 0 : 1;
+    if (!score.barras || score.barras.length < 2) { score.barras = []; for (let t = 0, n = 0; t < score.fin - 0.001 && n < 5000; n++) { score.barras.push(t); t = n === 0 && score.ana ? score.ana : t + score.porCompas; } }
+    score.compases = score.uno + score.barras.length - 1;
     score.plan = plan(score);
     est = score.voces.map((v) => ({ oir: true, vol: v.acomp ? 0.45 : 0.85 }));
-    desde = score.ana ? 0 : 1;
+    desde = score.uno;
     draw();
   }
 
   // Compases como en la partitura: con anacrusa, esta es el compás 0.
-  const inicioCompas = (n) => (n <= 0 ? 0 : score.ana + (n - 1) * score.porCompas);
-  const compasDe = (t) => (score.ana && t < score.ana - 0.001 ? 0 : Math.floor((t - score.ana) / score.porCompas + 0.0001) + 1);
+  const inicioCompas = (n) => { const i = n - score.uno; return i <= 0 ? 0 : i < score.barras.length ? score.barras[i] : score.fin; };
+  const compasDe = (t) => { let i = 0; while (i + 1 < score.barras.length && score.barras[i + 1] <= t + 0.001) i++; return score.uno + i; };
   const bpm = () => Math.round(score.bpm * vel);
   // Orden con repeticiones y casillas: tramos [desde, hasta] del tiempo escrito.
   function plan(p) {
@@ -82,7 +85,7 @@ export function playerPanel(view, o) {
     });
     voces.appendChild(h('button', { click: () => { est.forEach((e) => { e.oir = true; }); again(); } }, 'Todas'));
     clear(box).appendChild(h('div', null,
-      h('div', { class: 'prow' }, playBtn, h('button', { click: () => { stop(); desde = score.ana ? 0 : 1; draw(); } }, '■ Parar'), posEl,
+      h('div', { class: 'prow' }, playBtn, h('button', { click: () => { stop(); desde = score.uno; draw(); } }, '■ Parar'), posEl,
         h('span', { class: 'grow' }), h('button', { click: o.close }, 'Cerrar')),
       voces,
       h('div', { class: 'prow' },
@@ -103,7 +106,7 @@ export function playerPanel(view, o) {
       score.fiable < 100 ? h('p', { class: 'warnline', text: 'Aviso: algunas partes de esta partitura no se han podido leer bien y pueden sonar raras.' }) : null));
   }
   function setVel(v) { vel = Math.max(0.3, Math.min(2, Math.round(v * 100) / 100)); again(); }
-  function setDesde(n) { desde = Math.max(score.ana ? 0 : 1, Math.min(score.compases, n)); stop(); draw(); }
+  function setDesde(n) { desde = Math.max(score.uno, Math.min(score.compases, n)); stop(); draw(); }
   function askBpm() {
     pedir('Velocidad', [{ k: 'b', label: 'Negras por minuto', value: String(bpm()), type: 'number' }], 'Poner').then((r) => {
       const b = r && Number(r.b);
@@ -169,7 +172,7 @@ export function playerPanel(view, o) {
       while (qi < queue.length && t0 + seg(queue[qi][0]) < now + 1.2) { const n = queue[qi++]; sound(t0 + seg(n[0]), seg(n[1]), n[2], n[3], n[4]); }
       nodes = nodes.filter((x) => x.end > now);
       const q = (now - t0) / seg(1), r = tramos.filter((x) => q < x.off + x[1] - x[0])[0] || tramos[tramos.length - 1];
-      if (r) { writtenNow = r[0] + Math.max(0, q - r.off); posEl.textContent = 'Compás ' + Math.max(score.ana ? 0 : 1, compasDe(writtenNow)); }
+      if (r) { writtenNow = r[0] + Math.max(0, q - r.off); posEl.textContent = 'Compás ' + Math.max(score.uno, compasDe(writtenNow)); }
       // Pasar página: la de las notas que suenan ahora.
       if (follow && r && q >= 0) { const pg = pageAt(pages, writtenNow); if (pg && pg !== lastPage) { lastPage = pg; o.goPage(pg); } }
       if (q >= total) {
@@ -185,7 +188,7 @@ export function playerPanel(view, o) {
   }
   function stop(keep) {
     clearInterval(timer); timer = 0;
-    if (playing && keep) desde = Math.max(score.ana ? 0 : 1, compasDe(writtenNow));
+    if (playing && keep) desde = Math.max(score.uno, compasDe(writtenNow));
     nodes.forEach((x) => { try { x.n.stop(0); } catch (e) { /* ya parado */ } });
     nodes = []; queue = []; playing = false;
     if (keep) draw();

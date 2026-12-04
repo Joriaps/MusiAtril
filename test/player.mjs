@@ -67,7 +67,7 @@ try {
   // Solo una voz: se programan menos notas.
   await click('Pausa'); await page.evaluate(() => { window.__notes = 0; }); await click('Solo', '.pv button'); await click('▶ Tocar'); await sleep(2500);
   const n2 = await page.evaluate(() => window.__notes);
-  check(n2 > 0 && n2 < n1, 'con «Solo» suena una sola voz (' + n2 + ' notas)');
+  check(n2 < n1, 'con «Solo» suena una sola voz (' + n2 + ' notas; 0 si esa voz calla al principio)');
   // Velocidad: más despacio.
   await click('Pausa');
   const b0 = await page.evaluate(() => [...document.querySelectorAll('.prow button')].find((b) => /negras\/min/.test(b.textContent)).textContent);
