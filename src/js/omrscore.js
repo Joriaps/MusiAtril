@@ -1,0 +1,159 @@
+// Partituras escaneadas: saca la imagen de cada página, la analiza (omrpage.js) y pasa el resultado por el mismo
+// análisis musical que las digitales (music.js). Sin async/await: tiene que funcionar en iOS 10.
+import { analysePage, buildPage } from './omrpage.js';
+import { analyseAll, summarize } from './music.js';
+
+// Imagen en gris de una página: la imagen escaneada más grande que lleva dentro (a su resolución original);
+// si no hay ninguna y estamos en un navegador, se dibuja la página en un lienzo.
+export function pageGray(pg, OPS) {
+  return pg.getOperatorList().then((ol) => {
+    let best = null;
+    for (let i = 0; i < ol.fnArray.length; i++) {
+      if (ol.fnArray[i] !== OPS.paintImageXObject) continue;
+      let im = null;
+      try { im = pg.objs.get(ol.argsArray[i][0]); } catch (e) { im = null; }
+      if (im && im.data && (!best || im.width * im.height > best.width * best.height)) best = im;
+    }
+    if (best && best.width * best.height > 400000) return fromImage(best);
+    if (typeof document === 'undefined') return null;
+    return render(pg);
+  });
+}
+function fromImage(best) {
+  const n = best.width * best.height, g = new Uint8Array(n), d = best.data;
+  if (best.kind === 1) { // 1 bit por píxel
+    const row = (best.width + 7) >> 3;
+    for (let y = 0; y < best.height; y++) for (let x = 0; x < best.width; x++) g[y * best.width + x] = (d[y * row + (x >> 3)] >> (7 - (x & 7))) & 1 ? 255 : 0;
+  } else {
+    const c = best.kind === 2 ? 3 : 4;
+    for (let i = 0; i < n; i++) g[i] = (d[i * c] * 0.3 + d[i * c + 1] * 0.59 + d[i * c + 2] * 0.11) | 0;
+  }
+  return { w: best.width, h: best.height, g };
+}
+// Página dibujada (PDF sin imagen: p. ej. hecho con un programa que dibuja las notas como trazos).
+function render(pg) {
+  const v1 = pg.getViewport({ scale: 1 }), scale = Math.min(3, 2200 / v1.width), vp = pg.getViewport({ scale });
+  const cv = document.createElement('canvas');
+  cv.width = Math.round(vp.width); cv.height = Math.round(vp.height);
+  const ctx = cv.getContext('2d');
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height);
+  return pg.render({ canvasContext: ctx, viewport: vp }).promise.then(() => {
+    const d = ctx.getImageData(0, 0, cv.width, cv.height).data, n = cv.width * cv.height, g = new Uint8Array(n);
+    for (let i = 0; i < n; i++) g[i] = (d[i * 4] * 0.3 + d[i * 4 + 1] * 0.59 + d[i * 4 + 2] * 0.11) | 0;
+    cv.width = cv.height = 1; // suelta la memoria del lienzo (importante en el iPad)
+    return { w: Math.round(vp.width), h: Math.round(vp.height), g };
+  });
+}
+
+// Cabezas dudosas (algo de blanco dentro): si a su compás le falta justo lo que ganaría siendo blanca, lo es.
+function fixByRhythm(res, r, full) {
+  const flips = new Set();
+  res.forEach((R, pi) => {
+    R.st.forEach((s, i) => {
+      const bars = R.verts.filter((v) => Math.abs(v.y0 - s.lineY(0, v.x)) < s.sp * 0.6 && Math.abs(v.y1 - s.lineY(4, v.x)) < s.sp * 0.6 && !R.heads.some((h) => h.up === v || h.dn === v)).map((v) => v.x).sort((a, b) => a - b);
+      const barOf = (x) => bars.filter((b) => b < x).length;
+      const inStaff = (n) => n.pg === pi && n.y <= R.V0[i] + s.sp * 6 && n.y >= R.V0[i] - s.sp * 10;
+      Object.keys(r.voices).forEach((id) => {
+        const sums = {};
+        r.voices[id].filter(inStaff).forEach((n) => { const b = barOf(n.x); sums[b] = (sums[b] || 0) + n.dur; });
+        Object.keys(sums).forEach((b) => {
+          const miss = full - sums[b];
+          if (miss < 0.24) return;
+          const cand = R.heads.filter((h) => h.staff === i && barOf(h.x) === +b && h.kind === 'llena' && (h.up || h.dn) && h.inner !== undefined && h.inner < 0.97)
+            .map((h) => ({ h, n: r.voices[id].filter((n) => inStaff(n) && Math.abs(n.x - (h.up ? h.up.x - s.sp * 1.33 : h.dn ? h.dn.x : h.x)) < s.sp * 0.5)[0] }))
+            .filter((c) => c.n && Math.abs(c.n.dur - miss) < 0.01).sort((a, b) => a.h.inner - b.h.inner);
+          if (cand.length) flips.add(cand[0].h.id);
+        });
+      });
+    });
+  });
+  return flips;
+}
+
+
+// De las páginas ya analizadas a la partitura: armadura votada, tamaño de sistema, compás por el ritmo y blancas corregidas.
+const BLANK = { w: 8, h: 8, g: new Uint8Array(64).fill(255) };
+const top = (o, cmp) => Object.keys(o).sort(cmp)[0];
+
+// Como un músico: todos los sistemas de una obra repiten el mismo orden de claves (p. ej. sol-sol-sol-fa).
+// Se busca ese patrón, se cortan los grupos que juntan varios sistemas y se corrige una clave mal leída.
+export function bySystemPattern(As) {
+  const clefs = (A, g) => g.map((i) => A.hdr[i].clef === 'G8' ? 'G' : A.hdr[i].clef);
+  const cnt = {};
+  As.forEach((A) => (A.groups0 || []).forEach((g) => { if (g.length >= 2) { const k = clefs(A, g).join(''); cnt[k] = (cnt[k] || 0) + 1; } }));
+  const P = top(cnt, (a, b) => cnt[b] - cnt[a] || b.length - a.length);
+  if (!P || cnt[P] < 2) return null;
+  const n = P.length, near = (c) => { let d = 0; for (let k = 0; k < n; k++) if (c[k] !== P[k]) d++; return d === 0 || (n >= 3 && d <= Math.max(1, Math.floor(n / 3))); };
+  let fixed = 0, split = 0;
+  As.forEach((A) => {
+    if (!A.groups0) return;
+    const out = [];
+    A.groups0.forEach((g) => {
+      const c = clefs(A, g);
+      if (g.length === n) { out.push(g); if (near(c)) g.forEach((i, k) => { if (c[k] !== P[k]) { A.hdr[i].clef = P[k]; fixed++; } }); return; }
+      if (g.length < n) { out.push(g); return; }
+      // Grupo con varios sistemas: se cortan trozos del tamaño del patrón donde encaje.
+      let k = 0, rest = [];
+      while (k < g.length) {
+        if (k + n <= g.length && near(c.slice(k, k + n))) {
+          if (rest.length) { out.push(rest); rest = []; }
+          const part = g.slice(k, k + n); part.forEach((i, j) => { if (c[k + j] !== P[j]) { A.hdr[i].clef = P[j]; fixed++; } });
+          out.push(part); split++; k += n;
+        } else rest.push(g[k++]);
+      }
+      if (rest.length) out.push(rest);
+    });
+    // Trozos sueltos seguidos que juntos forman el patrón: un sistema. Y nada más largo que el patrón.
+    const fin = [];
+    out.forEach((g) => { const prev = fin[fin.length - 1]; if (prev && prev.length < n && prev.length + g.length === n && near(clefs(A, prev.concat(g)))) { fin[fin.length - 1] = prev.concat(g); } else fin.push(g); });
+    A.groups0 = [].concat(...fin.map((g) => (g.length > n ? Array.from({ length: Math.ceil(g.length / n) }, (_, k) => g.slice(k * n, (k + 1) * n)) : [g])));
+  });
+  return { P, fixed, split };
+}
+
+export function scoreFromAnalyses(As) {
+  const pat = bySystemPattern(As);
+  let res = As.map((A) => buildPage(A));
+  const votes = {}, sizes = {};
+  res.forEach((R) => Object.keys(R.info.votes || {}).forEach((k) => { votes[k] = (votes[k] || 0) + R.info.votes[k]; }));
+  const key = +(top(votes, (a, b) => votes[b] - votes[a]) || 0);
+  res.forEach((R) => String(R.info.systems || '').split('+').filter(Boolean).forEach((n) => { sizes[n] = (sizes[n] || 0) + 1; }));
+  const sysSize = +(top(sizes, (a, b) => sizes[b] - sizes[a] || b - a) || 0);
+  res = As.map((A) => buildPage(A, key, null, sysSize));
+  const pages = () => res.map((R) => R.page);
+  const r1 = analyseAll(pages(), { beats: 4, beatType: 4 }), cnt = {};
+  Object.keys(r1.barSum).forEach((k) => { const q = Math.round(r1.barSum[k] * 4) / 4; cnt[q] = (cnt[q] || 0) + 1; });
+  // Solo compases que existen (en negras): 3/8, 2/4, 3/4, 4/4, 9/8, 5/4, 6/4 o 12/8.
+  const OK = [1.5, 2, 3, 4, 4.5, 5, 6];
+  Object.keys(cnt).forEach((q) => { if (OK.indexOf(+q) < 0) delete cnt[q]; });
+  const bar = +top(cnt, (a, b) => cnt[b] - cnt[a]) || 4;
+  const meter = bar === 1.5 ? [3, 8] : bar % 1 ? [Math.round(bar * 2), 8] : [bar, 4], full = meter[0] * 4 / meter[1];
+  const flips = new Set();
+  for (let it = 0; it < 2; it++) {
+    const r = analyseAll(pages(), { beats: meter[0], beatType: meter[1] });
+    let added = 0;
+    fixByRhythm(res, r, full).forEach((x) => { if (!flips.has(x)) { flips.add(x); added++; } });
+    if (!added) break;
+    res = As.map((A) => buildPage(A, key, flips, sysSize));
+  }
+  const s = summarize(pages(), { beats: meter[0], beatType: meter[1] });
+  s.escaneada = true;
+  return { s, key, meter, res, flips, pat };
+}
+
+// Partitura escaneada entera (pdf.js). onStep(i, n) para ir diciendo por qué página va.
+export function readScanned(pdf, OPS, onStep) {
+  const As = [];
+  let p = Promise.resolve();
+  for (let i = 1; i <= pdf.numPages; i++) {
+    p = p.then(() => { if (onStep) onStep(i, pdf.numPages); return pdf.getPage(i); })
+      .then((pg) => pageGray(pg, OPS).then((img) => {
+        // Se deja respirar al navegador entre página y página (el análisis bloquea un momento).
+        return new Promise((ok) => setTimeout(ok, 0)).then(() => {
+          As.push(analysePage(img || BLANK)); // sin imagen: página vacía (así los números de página cuadran)
+          try { pg.cleanup(); } catch (e) { /* nada */ }
+        });
+      }));
+  }
+  return p.then(() => scoreFromAnalyses(As).s);
+}

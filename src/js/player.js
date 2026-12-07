@@ -4,6 +4,7 @@ import { h, clear } from './util.js';
 import * as db from './db.js';
 import { lib, pref } from './lib.js';
 import { readScore, VERSION } from './music.js';
+import { readScanned } from './omrscore.js';
 import { toast, oops, pedir } from './ui.js';
 
 // o: {pdf(), doc(), page(), goPage(n), close()}
@@ -21,7 +22,10 @@ export function playerPanel(view, o) {
     db.get('meta', key).then((c) => {
       if (c && c.version === VERSION && c.hash === d.hash && c.score) return c.score;
       const msg = box.firstChild;
-      return readScore(o.pdf().pdf, window.pdfjsLib.OPS, (i, n) => { if (!dead) msg.textContent = 'Leyendo las notas… página ' + i + ' de ' + n; })
+      const pdf = o.pdf().pdf, OPS = window.pdfjsLib.OPS;
+      return readScore(pdf, OPS, (i, n) => { if (!dead) msg.textContent = 'Leyendo las notas… página ' + i + ' de ' + n; })
+        // Si no hay notas «de programa de música», se intenta leer como partitura escaneada (imagen).
+        .then((s) => (s.voces && s.voces.length) || dead ? s : readScanned(pdf, OPS, (i, n) => { if (!dead) msg.textContent = 'Partitura escaneada: mirando la página ' + i + ' de ' + n + '…'; }))
         .then((s) => db.put('meta', key, { version: VERSION, hash: d.hash, score: s }).catch(() => null).then(() => s));
     }).then((s) => { if (!dead) { score = s; ready(); } }, (e) => { if (!dead) { fail(e); } });
   }
@@ -34,7 +38,7 @@ export function playerPanel(view, o) {
     if (!score.voces || !score.voces.length) {
       clear(box).appendChild(h('div', null,
         h('p', { class: 'pmsg', text: 'Esta partitura no se puede escuchar todavía.' }),
-        h('p', { text: 'Funciona con partituras hechas con un programa de música (MuseScore, Finale, Sibelius…). Las escaneadas o las fotos son imágenes y aún no se pueden leer.' }),
+        h('p', { text: 'Funciona mejor con partituras hechas con un programa de música (MuseScore, Finale, Sibelius…). En esta no se han encontrado pentagramas con notas que se puedan leer.' }),
         h('div', { class: 'prow' }, h('button', { class: 'main', click: o.close }, 'Cerrar'))));
       return;
     }
@@ -88,6 +92,7 @@ export function playerPanel(view, o) {
       h('div', { class: 'prow' }, playBtn, h('button', { click: () => { stop(); desde = score.uno; draw(); } }, '■ Parar'), posEl,
         h('span', { class: 'grow' }), h('button', { click: o.close }, 'Cerrar')),
       voces,
+      score.escaneada ? h('p', { class: 'pnota', text: 'Leída de una imagen escaneada: puede haber notas equivocadas (cuadran ' + score.fiable + ' % de los compases).' }) : null,
       h('div', { class: 'prow' },
         h('span', { text: 'Velocidad' }),
         h('button', { 'aria-label': 'Más despacio', click: () => setVel(vel - 0.05) }, '−'),

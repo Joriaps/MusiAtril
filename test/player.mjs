@@ -102,8 +102,18 @@ try {
     await page.evaluate(() => [...document.querySelectorAll('.bar button')].find((b) => /Volver/.test(b.textContent)).click()); await sleep(800);
     await add(scanned);
     await openPlayer(path.basename(scanned).replace(/\.pdf$/i, ''));
-    await text('no se puede escuchar', 120000);
-    check(true, 'una escaneada lo explica en vez de fallar');
+    const t2 = Date.now();
+    await page.waitForFunction(() => /Velocidad|no se puede escuchar/.test(document.body.textContent), { timeout: 240000 });
+    const sc = await page.evaluate(() => ({ ok: /Velocidad/.test(document.body.textContent), nota: (document.querySelector('.pnota') || {}).textContent || '', voces: [...document.querySelectorAll('.pv button:first-child')].map((b) => b.textContent) }));
+    console.log('   escaneada:', ((Date.now() - t2) / 1000).toFixed(1) + ' s', sc.voces.join(' | '), '·', sc.nota);
+    check(sc.ok && sc.nota, 'una escaneada se lee con aviso');
+    if (sc.ok) {
+      await click('▶ Tocar'); await sleep(2500);
+      const pos = await page.evaluate(() => document.querySelector('.ppos').textContent);
+      check(/Compás/.test(pos), 'la escaneada suena (' + pos + ')');
+      await page.screenshot({ path: path.join(out, 'escaneada.png') });
+      await click('Pausa'); await click('Cerrar', '.player button');
+    }
   }
   check(!errs.length, 'consola sin errores' + (errs.length ? ': ' + errs.slice(0, 3).join(' | ') : ''));
 } finally { await browser.close(); srv.close(); }

@@ -151,3 +151,4 @@ button.more { flex: none; min-height: 50px; padding: 6px 18px; font-size: 18px; 
 .ppos { min-width: 130px; font-size: 22px; font-variant-numeric: tabular-nums; }
 .pnum { min-width: 44px; text-align: center; font-size: 22px; }
 .pmsg { font-size: 20px; font-weight: bold; }
+.pnota { margin: 4px 0; padding: 8px 12px; background: #fff4d6; border-radius: 8px; }

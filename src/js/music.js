@@ -160,7 +160,7 @@ function staffMap(pages) {
     sys.forEach((st, k) => {
       // Por nombre, en orden (sin volver atrás); si no hay nombre que encaje, el hueco que toque.
       let j = -1;
-      for (let r = from; r < ref.length; r++) if (sameStaff(st.label, ref[r].label)) { j = r; break; }
+      for (let r = from; r < ref.length; r++) if (sameStaff(st.label || st.tag, ref[r].label || ref[r].tag)) { j = r; break; } // tag: la clave, en partituras escaneadas sin nombres
       if (j < 0) j = Math.min(ref.length - 1, Math.max(from, ref.length - (sys.length - k)));
       map.set(st, j); from = j + 1;
     });
@@ -171,7 +171,7 @@ function staffMap(pages) {
 function analyse(pages, opts = {}) {
   const smap = staffMap(pages), refOf = (st, k) => (smap.has(st) ? smap.get(st) : k);
   const voices = {}; // id → [{t, dur, midi, name}]
-  let key = 0, beats = 4, beatType = 4, warn = []; const barSum = {}, repeats = [], voltas = [], barReal = {};
+  let key = 0, beats = opts.beats || 4, beatType = opts.beatType || 4, warn = []; const barSum = {}, repeats = [], voltas = [], barReal = {};
   const timeOf = {}; // tiempo acumulado por voz
   let first = null; // «página:sistema» del primer sistema con música
   const ACC_RE = /piano|^p\.?$|pno|organ|òrgan|teclat|acomp|guit/i, accSet = new Set();
@@ -202,7 +202,7 @@ function analyse(pages, opts = {}) {
       }
       // Compás.
       const digits = G.filter((g) => g.c >= 0x30 && g.c <= 0x39 && g.x < firstHead && g.y > st.bot - sp && g.y < st.top + sp && !g.keysig);
-      if (digits.length >= 2 && isFirst && k === 0) { const up = digits.filter((d) => d.y > (st.top + st.bot) / 2), dn = digits.filter((d) => d.y <= (st.top + st.bot) / 2); if (up.length && dn.length) { beats = +up.map((d) => d.c - 0x30).join(''); beatType = +dn.map((d) => d.c - 0x30).join(''); } }
+      if (digits.length >= 2 && isFirst && k === 0 && !opts.beats) { const up = digits.filter((d) => d.y > (st.top + st.bot) / 2), dn = digits.filter((d) => d.y <= (st.top + st.bot) / 2); if (up.length && dn.length) { beats = +up.map((d) => d.c - 0x30).join(''); beatType = +dn.map((d) => d.c - 0x30).join(''); } }
       // Plica: pegada a una cabeza (arriba: a su derecha; abajo: a su izquierda). Barra de compás: de línea a línea y sin cabeza pegada.
       const isStem = (v) => heads.some((h) => { const dx = (v.x - h.x) / sp; return (dx > 1.1 && dx < 1.6 && Math.abs(v.y0 - h.y) < sp * 0.75 && v.y1 - h.y > sp) || (dx > -0.45 && dx < 0.45 && Math.abs(v.y1 - h.y) < sp * 0.75 && h.y - v.y0 > sp); });
       if (k === 0) {
@@ -401,19 +401,19 @@ export function tempoOf(page, beats, beatType) {
   return { bpm: 80, origen: 'ninguno', texto: '' };
 }
 // Dos pasadas: si algún pentagrama empieza con anacrusa, los silencios de compás de ese primer compás duran lo mismo.
-export function analyseAll(pages) {
-  const r = analyse(pages), full = r.beats * 4 / r.beatType;
+export function analyseAll(pages, opts = {}) {
+  const r = analyse(pages, opts), full = r.beats * 4 / r.beatType;
   // Anacrusa solo si todas las partes que tocan algo en el primer compás coinciden en que es corto
   // (un silencio de compás no cuenta; el acompañamiento, estimado por columnas, solo si no hay nadie más).
   const key = (id) => id + '|' + r.first + ':0', real = Object.keys(r.voices).filter((id) => r.barReal[key(id)] && r.barSum[key(id)] !== undefined);
   const voices = real.filter((id) => r.barReal[key(id)] !== 'acomp'), use = voices.length ? voices : real;
   const sums = use.map((id) => r.barSum[key(id)]);
   if (!sums.length || sums.some((v) => v >= full - 0.01)) return r;
-  return analyse(pages, { pickup: Math.min(...sums) });
+  return analyse(pages, Object.assign({}, opts, { pickup: Math.min(...sums) }));
 }
 
 // Versión del lector: si cambia, se vuelven a leer las partituras guardadas.
-export const VERSION = 2;
+export const VERSION = 3;
 
 // Nombres de las voces a partir del nombre de cada pentagrama (S., A., Veu 1, Piano…).
 const ABBR = [[/^(s|sop|soprano|soprani|tiples?)\.?$/i, 'Soprano'], [/^(a|c|alt|alto|contralt|contralto)\.?$/i, 'Contralto'], [/^(t|ten|tenor|tenore)\.?$/i, 'Tenor'], [/^(b|bs|bajo|baix|bass|basso|bar)\.?$/i, 'Bajo'], [/^(p|pno|piano)\.?$/i, 'Piano']];
@@ -453,10 +453,10 @@ export function readScore(pdf, OPS, onStep) {
   return p.then(() => summarize(pages));
 }
 
-export function summarize(pages) {
+export function summarize(pages, opts) {
   const empty = { version: VERSION, voces: [] };
   if (!pages.some((P) => P.staves.length && P.glyphs.length)) return empty;
-  const r = analyseAll(pages), ids = Object.keys(r.voices).sort((a, b) => parseInt(a, 10) - parseInt(b, 10) || (a < b ? -1 : 1));
+  const r = analyseAll(pages, opts), ids = Object.keys(r.voices).sort((a, b) => parseInt(a, 10) - parseInt(b, 10) || (a < b ? -1 : 1));
   const full = r.beats * 4 / r.beatType, ks = Object.keys(r.barSum);
   const ok = ks.filter((k) => Math.abs(r.barSum[k] - full) < 0.01 || (r.pickup && k.endsWith('|' + r.first + ':0') && Math.abs(r.barSum[k] - r.pickup) < 0.01)).length;
   const nm = names(pages, ids, r.voices), tempo = tempoOf(pages.filter((P) => P.systems.length)[0] || pages[0], r.beats, r.beatType);

@@ -36,7 +36,7 @@ export function helpTab(body, toLibrary) {
     'Pulsa «Tocar». Para oír solo tu voz, pulsa «Solo» junto a su nombre; para quitar o poner una voz, pulsa su nombre. «Todas» las vuelve a poner.',
     'Con «−» y «+» de «Velocidad» va más despacio o más deprisa. Empieza con la velocidad que marca la partitura.',
     'Para repasar un trozo, elige el compás en «Empezar en el compás». «Paso a paso» toca un solo compás y se para en el siguiente; «Repetir el compás» lo toca una y otra vez.',
-    'Funciona con partituras hechas con un programa de música (MuseScore, Finale, Sibelius…). Las escaneadas o las fotos todavía no se pueden escuchar.');
+    'Funciona muy bien con partituras hechas con un programa de música (MuseScore, Finale, Sibelius…). Las escaneadas también se pueden escuchar, pero pueden tener notas equivocadas: lo avisa encima de la velocidad. Tarda un poco más (unos segundos por página).');
   sec('Ensayos',
     'En «Ensayos» puedes hacer una carpeta por cada coral o grupo y meter en ella sus obras. Una misma partitura puede estar en varios ensayos sin ocupar más espacio.',
     'Para meter una partitura, en «Partituras» pulsa «Más» en ella y luego «Añadir a un ensayo». O entra en el ensayo y pulsa «Añadir obras».',
