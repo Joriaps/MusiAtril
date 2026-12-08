@@ -50,20 +50,27 @@ export function findStaves(bin, met) {
     const x0 = k * sw, x1 = k === N - 1 ? w : x0 + sw, prof = new Float32Array(h);
     for (let y = 0; y < h; y++) { let c = 0; const o = y * w; for (let x = x0; x < x1; x++) c += b[o + x]; prof[y] = c / (x1 - x0); }
     // Filas de línea: densidad alta (una línea de pentagrama cruza casi toda la franja).
-    const rows = [];
-    for (let y = 0; y < h; y++) if (prof[y] > 0.33) { let y1 = y; while (y1 + 1 < h && prof[y1 + 1] > 0.33) y1++; if (y1 - y <= met.line * 3) { let s = 0, m = 0; for (let t = y; t <= y1; t++) { s += t * prof[t]; m += prof[t]; } rows.push(s / m); } y = y1; }
+    const rows = [], dens = [];
+    for (let y = 0; y < h; y++) if (prof[y] > 0.33) { let y1 = y; while (y1 + 1 < h && prof[y1 + 1] > 0.33) y1++; if (y1 - y <= met.line * 3) { let s = 0, m = 0, pk = 0; for (let t = y; t <= y1; t++) { s += t * prof[t]; m += prof[t]; pk = Math.max(pk, prof[t]); } rows.push(s / m); dens.push(pk); } y = y1; }
     // Grupos de 5 equidistantes.
-    const st = [];
+    // Se prueban todos los grupos y se quedan los más regulares sin solaparse (una fila de letra pegada no desplaza el pentagrama).
+    const cand = [];
     for (let i = 0; i + 4 < rows.length; i++) {
-      const d = [1, 2, 3, 4].map((j) => rows[i + j] - rows[i + j - 1]), avg = (rows[i + 4] - rows[i]) / 4;
-      if (avg > S * 0.7 && avg < S * 1.4 && d.every((v) => Math.abs(v - avg) < Math.max(2, avg * 0.2))) { st.push({ x: (x0 + x1) / 2, ys: rows.slice(i, i + 5), sp: avg }); i += 4; }
+      const d = [1, 2, 3, 4].map((j) => rows[i + j] - rows[i + j - 1]), avg = (rows[i + 4] - rows[i]) / 4, dev = Math.max(...d.map((v) => Math.abs(v - avg))), dmin = Math.min(...dens.slice(i, i + 5));
+      if (avg > S * 0.7 && avg < S * 1.4 && dev < Math.max(2, avg * 0.2)) cand.push({ i, dev, dmin, f: { x: (x0 + x1) / 2, ys: rows.slice(i, i + 5), sp: avg } });
     }
-    strips.push(st);
+    const used = new Set(), st = [];
+    // Primero las de líneas más continuas (una línea adicional o una barra cruzan poco de la franja), luego las más regulares.
+    cand.sort((a, b) => (b.dmin > a.dmin + 0.15 ? 1 : a.dmin > b.dmin + 0.15 ? -1 : a.dev - b.dev)).forEach((c) => { if ([0, 1, 2, 3, 4].some((j) => used.has(c.i + j))) return; [0, 1, 2, 3, 4].forEach((j) => used.add(c.i + j)); st.push(c.f); });
+    strips.push(st.sort((a, b) => a.ys[0] - b.ys[0]));
   }
   // Enlazar: cada pentagrama es una cadena de fragmentos cuyas alturas casi coinciden franja a franja.
   const staves = [];
   strips.forEach((st) => st.forEach((f) => {
-    const s = staves.find((z) => { const last = z.frags[z.frags.length - 1]; return Math.abs(last.ys[0] - f.ys[0]) < S * 1.2 && f.x > last.x && f.x - last.x < sw * 3.5; });
+    // El más cercano y con un salto pequeño (curvatura o inclinación de una foto: poco de franja a franja).
+    let s = null, bd = 1e9;
+    staves.forEach((z) => { const last = z.frags[z.frags.length - 1], gapK = Math.max(1, Math.round((f.x - last.x) / sw)), d = Math.abs(last.ys[0] - f.ys[0]);
+      if (f.x > last.x && f.x - last.x < sw * 3.5 && d < S * 0.6 * gapK && d < bd) { bd = d; s = z; } });
     if (s) s.frags.push(f); else staves.push({ frags: [f] });
   }));
   return staves.filter((s) => s.frags.length >= N * 0.35).map((s) => {
@@ -91,13 +98,16 @@ export function removeStaffLines(bin, met, staves) {
     while (z < h - 1 && b[(z + 1) * w + x]) z++;
     return [a, z];
   };
+  // Tope: lo que mida más de 0,38 espacios no es línea (una barra de corchea mide unos 0,5 aunque vaya encima de una línea).
+  let L = lim;
   const erase = (x, y) => {
     for (let d = -T - 1; d <= T + 1; d++) {
       const r = runAt(x, Math.round(y + d));
-      if (r && r[1] - r[0] + 1 <= lim) for (let t = r[0]; t <= r[1]; t++) b[t * w + x] = 0;
+      if (r && r[1] - r[0] + 1 <= L) for (let t = r[0]; t <= r[1]; t++) b[t * w + x] = 0;
     }
   };
   staves.forEach((s) => {
+    L = Math.max(T + 1, Math.min(lim, Math.floor(s.sp * 0.38)));
     for (let x = s.x0; x <= s.x1; x++) for (let i = 0; i < 5; i++) erase(x, s.lineY(i, x));
     // Líneas adicionales: tramos horizontales cortos (1–3,5 espacios) por encima y por debajo, a distancia de línea.
     for (let k = 1; k <= 5; k++) for (const top of [true, false]) {
@@ -348,7 +358,9 @@ export function staffHeader2(cl, s, firstHead, prev, next, cc) {
   const few = Math.max(2, Math.round(sp * 0.3)); // unas pocas motas (restos de líneas) no son tinta
   // Se saltan el corchete y la línea del sistema (columnas con un trazo vertical largo) y sus restos.
   const nearBracket = (xx) => bracket(xx) || bracket(xx - 1) || bracket(xx - 2) || bracket(xx + 1) || bracket(xx + 2);
-  while (x < X1) { const c = colInfo(x); if (c.n > few && c.best >= sp * 0.5 && c.best < sp * 7.5 && !nearBracket(x)) break; x++; }
+  // Llave del piano (curva: en el hueco no está en la misma columna) y líneas de sistema: forma de más de 10 espacios de alto.
+  const tallAt = (xx) => { if (!cc) return false; const a = Math.round(s.lineY(0, xx)), z = Math.round(s.lineY(4, xx)); for (let y = a; y <= z; y += 2) { const l = inkAt(xx, y) ? cc.lab[y * w + xx] : 0; if (l) { const c = cc.comps[l - 1]; if (c.y1 - c.y0 > sp * 10 && c.x1 - c.x0 < sp * 2.5) return true; } } return false; };
+  while (x < X1) { const c = colInfo(x); if (c.n > few && c.best >= sp * 0.5 && c.best < sp * 7.5 && !nearBracket(x) && !tallAt(x)) break; x++; }
   const cs = x;
   // Clave: hasta el primer hueco vertical de la zona del pentagrama tras al menos 1,5 espacios.
   let gap = 0;
@@ -387,7 +399,8 @@ export function staffHeader2(cl, s, firstHead, prev, next, cc) {
   let inBox = 0, outBox = 0;
   for (let y = Math.round(hi + 2); y < hi + sp * 1.4; y++) for (let xx = cs; xx <= ce; xx++) if (!bracket(xx) && inkAt(xx, y)) { if (Math.abs(xx - mid) < sp * 0.7) inBox++; else outBox++; }
   const eight = inBox > sp * sp * 0.25 && outBox < inBox * 0.3;
-  const clef = up > 0.7 ? ((cc ? eightCC : eight) ? 'G8' : 'G') : down < -0.45 ? 'F' : 'C';
+  // Si el 8 va pegado a la bola de la clave, la clave baja mucho más (una de sol normal llega a 1,1–1,8 espacios bajo el pentagrama).
+  const clef = up > 0.7 ? ((cc ? eightCC : eight) || down > 2.3 ? 'G8' : 'G') : down < -0.45 ? 'F' : 'C';
   // Armadura: trazos verticales de 1,2–3,3 espacios centrados en el pentagrama, entre la clave y la primera nota.
   const strokes = [];
   let inS = false, empty = 0;
@@ -420,7 +433,9 @@ const KEYPOS = {
 };
 export function keyByPattern(cl, s, clef, from, to) {
   const ink = integral(cl), sp = s.sp, P = KEYPOS[clef === 'G8' ? 'G' : clef] || KEYPOS.G;
-  const box = (x, step, flat) => { const y = s.lineY(0, x) + step * sp / 2; return flat ? ink(x - sp * 0.3, y - sp * 1.5, x + sp * 0.35, y + sp * 0.45) : ink(x - sp * 0.35, y - sp * 1.0, x + sp * 0.35, y + sp * 1.0); };
+  const box0 = (x, step, flat) => { const y = s.lineY(0, x) + step * sp / 2; return flat ? ink(x - sp * 0.3, y - sp * 1.5, x + sp * 0.35, y + sp * 0.45) : ink(x - sp * 0.35, y - sp * 1.0, x + sp * 0.35, y + sp * 1.0); };
+  // Una alteración es tinta en su sitio, sin tinta medio pentagrama más arriba ni más abajo (las cifras del compás o una plica llenan toda la altura).
+  const box = (x, step, flat) => box0(x, step, flat) - 0.8 * Math.max(box0(x, step - 4, flat), box0(x, step + 4, flat));
   let best = { key: 0, score: 0.08 };
   for (const type of ['sharp', 'flat']) {
     for (let d = sp * 0.5; d <= sp * 1.4; d += sp * 0.08) {
@@ -432,7 +447,9 @@ export function keyByPattern(cl, s, clef, from, to) {
           const v = box(x, P[type][n - 1], type === 'flat');
           if (v < 0.12) break; // aquí no hay alteración: la armadura acabó antes
           sum += v;
-          const after = x + d <= to ? box(x + d, P[type][n] !== undefined ? P[type][n] : 4, type === 'flat') : 0;
+          // Después de la última, nada en todo el sitio donde podría ir la siguiente (no solo a la distancia elegida).
+          let after = 0;
+          for (let dd = sp * 0.5; dd <= sp * 1.4 && x + dd <= to; dd += sp * 0.15) after = Math.max(after, box(x + dd, P[type][n] !== undefined ? P[type][n] : 4, type === 'flat'));
           const score = sum / n - after * 0.6;
           if (score > best.score) best = { key: type === 'sharp' ? n : -n, score, x0, d };
         }
@@ -451,7 +468,7 @@ export function countBeams(cl, h, sp) {
   if (true) {
     const beamSide = (sg) => {
       let hit = 0, tot = 0, yc = tip;
-      for (let dx = Math.round(sp * 0.5); dx <= Math.round(sp * 2.0); dx++) {
+      for (let dx = Math.max(2, Math.round(sp * 0.15)); dx <= Math.round(sp * 2.0); dx++) { // pegada a la plica: la barra de las notas vecinas acaba antes
         const x = Math.round(v.x + sg * dx); if (x < 0 || x >= w) return false;
         tot++; let found = -1, bd = 1e9;
         for (let y = Math.round(yc - sp * 0.7); y <= Math.round(yc + sp * 0.7); y++) if (b[y * w + x] && Math.abs(y - yc) < bd) { bd = Math.abs(y - yc); found = y; }
@@ -487,11 +504,12 @@ export function countBeams(cl, h, sp) {
 
 // Puntillos y silencios: formas sueltas dentro del pentagrama que no son notas ni plicas.
 export function findSmall(cl, cc, staves, heads, verts) {
-  const dots = [], rests = [];
+  const dots = [], rests = [], cand = [];
   const used = (c, sp) => heads.some((h) => Math.abs(h.x - (c.x0 + c.x1) / 2) < sp * 0.8 && Math.abs(h.y - (c.y0 + c.y1) / 2) < sp * 0.8) || verts.some((v) => v.x >= c.x0 - sp * 0.45 && v.x <= c.x1 + sp * 0.45 && v.y0 <= c.y1 + sp * 0.3 && v.y1 >= c.y0 - sp * 0.3); // pegado a una plica: es su corchete, no un silencio
   cc.comps.forEach((c) => {
     const cx = (c.x0 + c.x1) / 2, cy = (c.y0 + c.y1) / 2;
-    const si = staves.findIndex((s) => cx >= s.x0 && cx <= s.x1 && cy > s.lineY(0, cx) - s.sp * 1.2 && cy < s.lineY(4, cx) + s.sp * 1.2);
+    // Hasta 2,6 espacios fuera (puntillos de notas con líneas adicionales); los silencios tienen sus propios límites de altura.
+    const si = staves.findIndex((s) => cx >= s.x0 && cx <= s.x1 && cy > s.lineY(0, cx) - s.sp * 2.6 && cy < s.lineY(4, cx) + s.sp * 2.6);
     if (si < 0) return;
     const s = staves[si], sp = s.sp, wd = (c.x1 - c.x0 + 1) / sp, ht = (c.y1 - c.y0 + 1) / sp, fill = c.n / ((c.x1 - c.x0 + 1) * (c.y1 - c.y0 + 1));
     const step = (cy - s.lineY(0, cx)) / (sp / 2);
@@ -499,7 +517,7 @@ export function findSmall(cl, cc, staves, heads, verts) {
     const onLine = Math.abs(step / 2 - Math.round(step / 2)) * 2 < 0.45 && step > -1 && step < 9; // sobre una línea del pentagrama
     if (wd > 0.18 && wd < 0.6 && ht > 0.18 && ht < 0.6 && fill > 0.45 && wd / ht < 1.6 && ht / wd < 1.6 && !onLine) {
       const h = heads.find((q) => q.staff === si && cx - q.x > sp * 0.6 && cx - q.x < sp * 2.2 && Math.abs(cy - q.y) < sp * 0.75);
-      if (h) dots.push({ staff: si, x: cx, y: cy, head: h });
+      if (h) dots.push({ staff: si, x: cx, y: cy, head: h }); else cand.push({ staff: si, x: cx, y: cy, sp });
       return;
     }
     if (wd > 0.18 && wd < 0.6 && ht > 0.18 && ht < 0.6) {
@@ -511,11 +529,13 @@ export function findSmall(cl, cc, staves, heads, verts) {
       rests.push({ staff: si, x: c.x0, y: cy, kind: step < 3.2 ? 'W' : 2 });
       return;
     }
-    // Silencio de negra: alto (2–3,4 espacios), estrecho, centrado en el pentagrama.
-    if (ht > 1.9 && ht < 3.5 && wd > 0.45 && wd < 1.3 && step > 1.5 && step < 6.5 && fill > 0.2 && fill < 0.65) { rests.push({ staff: si, x: c.x0, y: cy, kind: 1 }); return; }
+    // Silencio de negra: alto (2,3–3,4 espacios; el de corchea mide unos 1,9), estrecho, centrado en el pentagrama.
+    if (ht > 2.3 && ht < 3.5 && wd > 0.45 && wd < 1.3 && step > 1.5 && step < 6.5 && fill > 0.2 && fill < 0.65) { rests.push({ staff: si, x: c.x0, y: cy, kind: 1 }); return; }
     // Silencio de corchea: 1,2–2 espacios, con su bolita arriba.
-    if (ht > 1.1 && ht < 2.1 && wd > 0.5 && wd < 1.3 && step > 1 && step < 7 && fill > 0.18 && fill < 0.6) rests.push({ staff: si, x: c.x0, y: cy, kind: 0.5 });
+    if (ht > 1.1 && ht <= 2.3 && wd > 0.5 && wd < 1.3 && step > 1 && step < 7 && fill > 0.18 && fill < 0.6) rests.push({ staff: si, x: c.x0, y: cy, kind: 0.5 });
   });
+  // Puntillo de un silencio (negra con puntillo, etc.): a su derecha, a media altura.
+  cand.forEach((d) => { const r = rests.find((q) => q.staff === d.staff && d.x - q.x > d.sp * 0.5 && d.x - q.x < d.sp * 2.6 && Math.abs(d.y - q.y) < d.sp * 1.2); if (r) dots.push({ staff: d.staff, x: d.x, y: d.y, rest: r }); });
   return { dots, rests };
 }
 

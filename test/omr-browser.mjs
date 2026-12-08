@@ -26,6 +26,7 @@ try {
   const page = await browser.newPage();
   page.on('pageerror', (e) => console.log('ERROR', e.message));
   await page.goto('http://127.0.0.1:8398/');
+  if (process.env.THROTTLE) { const cdp = await page.createCDPSession(); await cdp.send('Emulation.setCPUThrottlingRate', { rate: +process.env.THROTTLE }); console.log('procesador', process.env.THROTTLE + ' veces más lento'); }
   for (const f of files) {
     const r = await page.evaluate(async (f) => {
       const t = Date.now(), lib = window.pdfjsLib; lib.GlobalWorkerOptions.workerSrc = '/pdf.worker.js';

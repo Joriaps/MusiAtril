@@ -14,7 +14,7 @@ export function pageGray(pg, OPS) {
       try { im = pg.objs.get(ol.argsArray[i][0]); } catch (e) { im = null; }
       if (im && im.data && (!best || im.width * im.height > best.width * best.height)) best = im;
     }
-    if (best && best.width * best.height > 400000) return fromImage(best);
+    if (best && best.width * best.height > 250000) return fromImage(best);
     if (typeof document === 'undefined') return null;
     return render(pg);
   });
@@ -28,7 +28,24 @@ function fromImage(best) {
     const c = best.kind === 2 ? 3 : 4;
     for (let i = 0; i < n; i++) g[i] = (d[i * c] * 0.3 + d[i * c + 1] * 0.59 + d[i * c + 2] * 0.11) | 0;
   }
-  return { w: best.width, h: best.height, g };
+  return shrink({ w: best.width, h: best.height, g });
+}
+// Escaneos muy grandes: se reducen (media de cada bloque) a unos MAXW píxeles de ancho; sobra detalle y va mucho más rápido.
+export let MAXW = 0; // probado: reducir pierde precisión (Lion 57 → 41 %) y apenas ahorra tiempo
+export let MINW = 1300;
+export function setMinW(v) { MINW = v; }
+export function setMaxW(v) { MAXW = v; }
+function shrink(im) {
+  // Escaneos de muy poca resolución: se amplían al doble (interpolando) para que las líneas finas no desaparezcan.
+  if (MINW && im.w < MINW) {
+    const W = im.w * 2, H = im.h * 2, g = new Uint8Array(W * H);
+    for (let y = 0; y < H; y++) { const sy = Math.min(im.h - 1.001, Math.max(0, (y - 0.5) / 2)), y0 = Math.floor(sy), fy = sy - y0; for (let x = 0; x < W; x++) { const sx = Math.min(im.w - 1.001, Math.max(0, (x - 0.5) / 2)), x0 = Math.floor(sx), fx = sx - x0, i = y0 * im.w + x0; g[y * W + x] = (im.g[i] * (1 - fx) + im.g[i + 1] * fx) * (1 - fy) + (im.g[i + im.w] * (1 - fx) + im.g[i + im.w + 1] * fx) * fy; } }
+    return { w: W, h: H, g };
+  }
+  if (!MAXW || im.w <= MAXW * 1.15) return im;
+  const f = im.w / MAXW, W = Math.round(im.w / f), H = Math.round(im.h / f), g = new Uint8Array(W * H);
+  for (let y = 0; y < H; y++) { const y0 = Math.floor(y * f), y1 = Math.max(y0 + 1, Math.floor((y + 1) * f)); for (let x = 0; x < W; x++) { const x0 = Math.floor(x * f), x1 = Math.max(x0 + 1, Math.floor((x + 1) * f)); let t = 0; for (let yy = y0; yy < y1; yy++) for (let xx = x0; xx < x1; xx++) t += im.g[yy * im.w + xx]; g[y * W + x] = t / ((y1 - y0) * (x1 - x0)); } }
+  return { w: W, h: H, g };
 }
 // Página dibujada (PDF sin imagen: p. ej. hecho con un programa que dibuja las notas como trazos).
 function render(pg) {
@@ -108,7 +125,15 @@ export function bySystemPattern(As) {
     out.forEach((g) => { const prev = fin[fin.length - 1]; if (prev && prev.length < n && prev.length + g.length === n && near(clefs(A, prev.concat(g)))) { fin[fin.length - 1] = prev.concat(g); } else fin.push(g); });
     A.groups0 = [].concat(...fin.map((g) => (g.length > n ? Array.from({ length: Math.ceil(g.length / n) }, (_, k) => g.slice(k * n, (k + 1) * n)) : [g])));
   });
-  return { P, fixed, split };
+  // La clave de sol con un 8 debajo (tenor) se confunde con la de sol: si en ese sitio del sistema aparece a menudo, va en todos.
+  let g8 = 0;
+  for (let k = 0; k < n; k++) {
+    if (P[k] !== 'G') continue;
+    let a = 0, b = 0;
+    As.forEach((A) => (A.groups0 || []).forEach((g) => { if (g.length === n) { if (A.hdr[g[k]].clef === 'G8') a++; else b++; } }));
+    if (a && a >= (a + b) * 0.25) As.forEach((A) => (A.groups0 || []).forEach((g) => { if (g.length === n && A.hdr[g[k]].clef !== 'G8') { A.hdr[g[k]].clef = 'G8'; g8++; } }));
+  }
+  return { P, fixed, split, g8 };
 }
 
 export function scoreFromAnalyses(As) {

@@ -15,9 +15,21 @@ export function analysePage(img) {
   if (!st.length) return { st: [], empty: { st: [], V0: [], heads: [], verts: [], page: { staves: [], systems: [], glyphs: [], V: [], beams: [], arcs: [], texts: [], hl: [] }, info: { staves: 0, votes: {}, heads: 0, rests: 0, dots: 0, accs: 0, clefs: '', systems: '' } } };
   const cl = removeStaffLines(bin, met, st), cc = components(cl);
   // Cabeceras: clave y armadura; lo que cae dentro no son notas.
+  // Cifras del compás: un bloque de tinta (las dos cifras, a veces tocándose o rotas) que llena justo el pentagrama,
+  // de la línea de arriba a la de abajo, de 0,9 a 2,2 espacios de ancho.
+  const timeSig = (s, from) => {
+    const sp = s.sp, top = (x) => s.lineY(0, x), cs = cc.comps.filter((c) => { const cx = (c.x0 + c.x1) / 2; return c.n > 3 && cx > from && cx < from + sp * 10 && c.y1 > top(cx) - sp * 0.6 && c.y0 < top(cx) + sp * 4.6 && c.y1 - c.y0 < sp * 4.8; }).sort((a, b) => a.x0 - b.x0);
+    const groups = [];
+    cs.forEach((c) => { const g = groups[groups.length - 1]; if (g && c.x0 <= g.x1 + 1) { g.x1 = Math.max(g.x1, c.x1); g.y0 = Math.min(g.y0, c.y0); g.y1 = Math.max(g.y1, c.y1); } else groups.push({ x0: c.x0, x1: c.x1, y0: c.y0, y1: c.y1 }); });
+    return groups.filter((g) => { const t = top((g.x0 + g.x1) / 2), wd = (g.x1 - g.x0 + 1) / sp; return wd > 0.9 && wd < 2.2 && Math.abs(g.y0 - t) < sp * 0.45 && Math.abs(g.y1 - (t + sp * 4)) < sp * 0.45; })[0] || null;
+  };
+  // Como un músico: clave, luego armadura y luego compás; la armadura se busca solo antes de las cifras del compás.
   const hdr = st.map((s, i) => {
-    const h = staffHeader2(cl, s, null, st[i - 1], st[i + 1], cc), k = keyByPattern(cl, s, h.clef, h.dbg.ce, h.dbg.ce + s.sp * 8);
-    return { clef: h.clef, key: k, end: k.key ? k.x0 + Math.abs(k.key) * k.d : h.dbg.ce };
+    const h = staffHeader2(cl, s, null, st[i - 1], st[i + 1], cc), ts = timeSig(s, h.dbg.ce);
+    const to = ts ? Math.min(h.dbg.ce + s.sp * 8, ts.x0 - s.sp * 0.2) : h.dbg.ce + s.sp * 8;
+    const k = to - h.dbg.ce > s.sp * 0.6 ? keyByPattern(cl, s, h.clef, h.dbg.ce, to) : { key: 0, score: 0.3 };
+    const end = ts ? ts.x1 + s.sp * 0.3 : k.key ? k.x0 + Math.abs(k.key) * k.d : h.dbg.ce;
+    return { clef: h.clef, key: k, end, time: !!ts };
   });
   // Alteraciones delante de las notas: se reconocen y se borran antes de buscar cabezas.
   const accs = findAccidentals(cl, cc, st, hdr.map((h) => h.end));
@@ -44,9 +56,26 @@ export function analysePage(img) {
   };
   heads = heads.filter((h) => (h.step > -2 && h.step < 10) || ledger(h));
   heads.forEach((h) => { h.beams = countBeams(cl, h, st[h.staff].sp); });
-  const { dots, rests } = findSmall(cl, cc, st, heads, verts);
+  const sm = findSmall(cl, cc, st, heads, verts), inMusic = (o) => o.x > hdr[o.staff].end + st[o.staff].sp * 0.2; // nada antes de clave, armadura y compás
+  const dots = sm.dots.filter(inMusic), rests = sm.rests.filter(inMusic);
   const groups0 = groupSystems2(cl, st, verts, heads);
-  return { st, hdr, accs, verts, heads, dots, rests, groups0 };
+  // Llave de piano: forma alta a la izquierda que abarca justo dos pentagramas y se curva (en medio queda más a la izquierda).
+  // El corchete del coro es recto. Esos dos pentagramas se tocan como acompañamiento.
+  const piano = [];
+  cc.comps.forEach((c) => {
+    const sp = st[0].sp;
+    if (c.y1 - c.y0 < sp * 6 || c.x1 - c.x0 > sp * 2.5) return;
+    const left = (y) => { y = Math.round(y); for (let x = c.x0; x <= c.x1; x++) if (cc.lab[y * cl.w + x] === c.id) return x; return null; };
+    // Para cada par de pentagramas que abarca: la punta de la llave, en el hueco entre ellos, sale hacia la izquierda.
+    for (let i = 0; i + 1 < st.length; i++) {
+      const p = st[i], q = st[i + 1];
+      if (c.x1 > p.x0 + sp * 0.6 || c.y0 > p.lineY(0, c.x1) + sp || c.y1 < q.lineY(4, c.x1) - sp) continue;
+      const yp = (p.lineY(0, c.x1) + p.lineY(4, c.x1)) / 2, yq = (q.lineY(0, c.x1) + q.lineY(4, c.x1)) / 2, g = (p.lineY(4, c.x1) + q.lineY(0, c.x1)) / 2;
+      const lp = left(yp), lq = left(yq), lg = left(g);
+      if (lp !== null && lq !== null && lg !== null && lg < Math.min(lp, lq) - sp * 0.3 && piano.indexOf(i) < 0) piano.push(i, i + 1);
+    }
+  });
+  return { st, hdr, accs, verts, heads, dots, rests, groups0, piano };
 }
 export function buildPage(A, keyVote, flips, sysSize) {
   if (!A.st.length) return A.empty;
@@ -55,7 +84,7 @@ export function buildPage(A, keyVote, flips, sysSize) {
   const V0 = st.map((s) => -s.lineY(0, (s.x0 + s.x1) / 2));
   const vy = (i, x, y) => V0[i] - (y - st[i].lineY(0, x));
   const nearStaff = (x, y) => { let bi = 0, bd = 1e9; st.forEach((s, i) => { const d = Math.abs(y - (s.lineY(0, x) + s.lineY(4, x)) / 2); if (d < bd) { bd = d; bi = i; } }); return bi; };
-  const vst = st.map((s, i) => ({ top: V0[i], bot: V0[i] - s.sp * 4, sp: s.sp, x0: s.x0, x1: s.x1, label: '', tag: 'clave ' + (hdr ? '' : '') }));
+  const vst = st.map((s, i) => ({ top: V0[i], bot: V0[i] - s.sp * 4, sp: s.sp, x0: s.x0, x1: s.x1, label: A.piano && A.piano.indexOf(i) >= 0 ? 'Piano' : '', tag: 'clave ' + (hdr ? '' : '') }));
   const glyphs = [], V = [], beams = [];
   const G = (c, x, y, i, w) => glyphs.push({ c, x, y, w: w || st[i].sp, size: st[i].sp * 4, font: 'omr', staff: vst[i] });
   // Plicas: con las cabezas, ajustadas a donde las espera el lector digital.

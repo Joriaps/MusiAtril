@@ -191,8 +191,8 @@ function analyse(pages, opts = {}) {
       const clefs = G.filter((g) => CLEF[g.c] && g.y > st.bot - sp * 3 && g.y < st.top + sp * 3);
       const heads = G.filter((g) => HEAD[g.c]);
       const firstHead = heads.length ? heads[0].x : st.x1;
-      // Clave de sol con 8 debajo (tenor en Sibelius).
-      clefs.forEach((c) => { if (c.c === 0x26 && G.some((g) => g.c === 0x38 && Math.abs(g.x - c.x - c.w / 2) < sp * 2 && g.y < c.y - sp)) c.oct = -1; });
+      // Clave de sol con 8 debajo (tenor): «8» de Sibelius o el de OpusSpecial de Finale.
+      clefs.forEach((c) => { if (c.c === 0x26 && G.some((g) => (g.c === 0x38 || (g.c === 0x1DC && /Special/.test(g.font))) && Math.abs(g.x - c.x - c.w / 2) < sp * 2 && g.y < c.y - sp)) c.oct = -1; });
       // Armadura: alteraciones entre la clave y la primera nota, sin nota a su derecha.
       const clef0 = clefs[0];
       if (clef0 && clef0.x < st.x0 + sp * 8) {
@@ -413,7 +413,7 @@ export function analyseAll(pages, opts = {}) {
 }
 
 // Versión del lector: si cambia, se vuelven a leer las partituras guardadas.
-export const VERSION = 3;
+export const VERSION = 4;
 
 // Nombres de las voces a partir del nombre de cada pentagrama (S., A., Veu 1, Piano…).
 const ABBR = [[/^(s|sop|soprano|soprani|tiples?)\.?$/i, 'Soprano'], [/^(a|c|alt|alto|contralt|contralto)\.?$/i, 'Contralto'], [/^(t|ten|tenor|tenore)\.?$/i, 'Tenor'], [/^(b|bs|bajo|baix|bass|basso|bar)\.?$/i, 'Bajo'], [/^(p|pno|piano)\.?$/i, 'Piano']];
