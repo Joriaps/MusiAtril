@@ -1,6 +1,6 @@
 // Convierte lo que ve el lector óptico en la estructura de página del lector digital (music.js),
 // con los pentagramas «enderezados»: cada símbolo se mide respecto a las líneas de su pentagrama en su columna.
-import { binarize, staffMetrics, findStaves, removeStaffLines, findVerticals, findHeads, attachStems, countBeams, components, staffHeader2, keyByPattern, findSmall, groupSystems, groupSystems2, findAccidentals } from './omr.js';
+import { binarize, staffMetrics, findStaves, removeStaffLines, findVerticals, findHeads, attachStems, countBeams, components, staffHeader2, keyByPattern, findSmall, groupSystems, groupSystems2, findAccidentals, findArcs } from './omr.js';
 
 const KEYPOS = { G: { s: [0, 3, -1, 2, 5, 1, 4], f: [4, 1, 5, 2, 6, 3, 7] }, F: { s: [2, 5, 1, 4, 7, 3, 6], f: [6, 3, 7, 4, 8, 5, 9] }, C: { s: [1, 4, 0, 3, 6, 2, 5], f: [5, 2, 6, 3, 7, 4, 8] } };
 const CLEFC = { G: 0x26, F: 0x3F, C: 0x42, G8: 0x56 };
@@ -75,7 +75,8 @@ export function analysePage(img) {
       if (lp !== null && lq !== null && lg !== null && lg < Math.min(lp, lq) - sp * 0.3 && piano.indexOf(i) < 0) piano.push(i, i + 1);
     }
   });
-  return { st, hdr, accs, verts, heads, dots, rests, groups0, piano };
+  const arcs = findArcs(cl, cc, st, heads).filter((a) => inMusic({ x: a.x1, staff: a.staff }));
+  return { st, hdr, accs, verts, heads, dots, rests, groups0, piano, arcs };
 }
 export function buildPage(A, keyVote, flips, sysSize) {
   if (!A.st.length) return A.empty;
@@ -130,5 +131,5 @@ export function buildPage(A, keyVote, flips, sysSize) {
   const systems = groups.map((g) => g.map((i) => vst[i]));
   const votes = {};
   hdr.forEach((h) => { votes[h.key.key] = (votes[h.key.key] || 0) + h.key.score; });
-  return { st, V0, heads, verts, page: { staves: vst, systems, glyphs, V, beams, arcs: [], texts: [], hl: [] }, info: { accs: accs.length, staves: st.length, heads: heads.length, rests: rests.length, dots: dots.length, clefs: hdr.map((h) => h.clef).join(' '), votes, systems: systems.map((s) => s.length).join('+') } };
+  return { st, V0, heads, verts, page: { staves: vst, systems, glyphs, V, beams, arcs: (A.arcs || []).map((a) => ({ x0: a.x0, x1: a.x1, y: vy(a.staff, (a.x0 + a.x1) / 2, a.y) })), texts: [], hl: [] }, info: { accs: accs.length, staves: st.length, heads: heads.length, rests: rests.length, dots: dots.length, clefs: hdr.map((h) => h.clef).join(' '), votes, systems: systems.map((s) => s.length).join('+') } };
 }

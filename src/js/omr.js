@@ -264,6 +264,16 @@ export function attachStems(heads, verts, staves, cl) {
     const sp = staves[h.staff].sp, a = inkC(h.x - sp * 0.3, h.y - sp * 1.05, h.x + sp * 0.3, h.y - sp * 0.62), b = inkC(h.x - sp * 0.3, h.y + sp * 0.62, h.x + sp * 0.3, h.y + sp * 1.05);
     if (a > 0.2 || b > 0.2) h.fake = true;
   });
+  // Rectángulo plano (silencio de redonda o de blanca), no óvalo: no es cabeza.
+  if (cl) { const I = integral(cl); heads.forEach((h) => {
+    if (h.up || h.dn || h.kind !== 'llena') return;
+    const sp = staves[h.staff].sp, q = (dx, dy) => I(h.x + dx - sp * 0.1, h.y + dy - sp * 0.07, h.x + dx + sp * 0.1, h.y + dy + sp * 0.07);
+    // Plano: nada a 0,42 espacios por encima ni por debajo del centro (una cabeza mide casi un espacio de alto) y ancho lleno.
+    // Tramo vertical de tinta en el centro y a los lados: en un rectángulo miden lo mismo y poco (≤ 0,75 espacios); en un óvalo los lados son más cortos.
+    const vr = (x) => { x = Math.round(x); let y = Math.round(h.y); if (!cl.b[y * cl.w + x]) return 0; let a = y, z = y; while (cl.b[(a - 1) * cl.w + x]) a--; while (cl.b[(z + 1) * cl.w + x]) z++; return z - a + 1; };
+    const c0 = vr(h.x), l0 = vr(h.x - sp * 0.4), r0 = vr(h.x + sp * 0.4);
+    if (c0 > 1 && c0 <= sp * 0.75 && Math.abs(l0 - c0) <= 1 && Math.abs(r0 - c0) <= 1) h.fake = true;
+  }); }
   // Una barra larga anula la cabeza sin plica que se le solapa (tinta horizontal seguida mucho más ancha que una cabeza).
   if (cl && true) heads.forEach((h) => {
     if (h.up || h.dn || h.fake) return;
@@ -271,7 +281,9 @@ export function attachStems(heads, verts, staves, cl) {
     for (let y = Math.round(h.y - sp * 0.2); y <= Math.round(h.y + sp * 0.2); y++) {
       let a = Math.round(h.x), z = a; if (!b[y * w + a]) continue;
       while (a > 0 && b[y * w + a - 1]) a--; while (z < w - 1 && b[y * w + z + 1]) z++;
-      if (z - a > sp * 2.6) { h.fake = true; return; }
+      // Larga, o corta pero de plica a plica (barra de semicorchea entre dos notas cercanas).
+      const stemAt = (x) => verts.some((v) => Math.abs(v.x - x) < sp * 0.35 && v.y0 <= y + 2 && v.y1 >= y - 2);
+      if (z - a > sp * 2.6 || (z - a > sp * 1.2 && stemAt(a) && stemAt(z))) { h.fake = true; return; }
     }
   });
   heads = heads.filter((h) => !h.fake);
@@ -477,13 +489,17 @@ export function countBeams(cl, h, sp) {
       return hit / tot > 0.9;
     };
     if (!beamSide(-1) && !beamSide(1)) {
-      // Corchetes: lóbulos que cruza una columna pegada a la plica, a su derecha.
-      const x = Math.round(v.x + sp * 0.35); if (x >= w) return 0;
-      let n = 0, run = 0;
+      // Corchetes: lóbulos que cruzan unas columnas a la derecha de la plica (en dos, por si al borrar una línea se llevó un trozo).
       const y0 = Math.round(tip + (up ? -sp * 0.1 : sp * 0.1)), lim = Math.min(sp * 2.8, Math.abs(h.y - tip) - sp * 0.65), y1 = Math.round(tip + (up ? lim : -lim)), stp = up ? 1 : -1;
-      for (let y = y0; up ? y <= y1 : y >= y1; y += stp) { if (b[y * w + x]) run++; else { if (run >= sp * 0.15) n++; run = 0; } }
-      if (run >= sp * 0.15) n++;
-      return Math.min(n, 4);
+      let best = 0;
+      for (const f of [0.35]) { // probado: una segunda columna (0,6) empeora las escaneadas reales
+        const x = Math.round(v.x + sp * f); if (x >= w) continue;
+        let n = 0, run = 0;
+        for (let y = y0; up ? y <= y1 : y >= y1; y += stp) { if (b[y * w + x]) run++; else { if (run >= Math.max(2, sp * 0.15)) n++; run = 0; } }
+        if (run >= Math.max(2, sp * 0.15)) n++;
+        best = Math.max(best, n);
+      }
+      return Math.min(best, 4);
     }
   }
   let best = 0;
@@ -656,4 +672,33 @@ export function maxDepth(D, w, x0, y0, x1, y1) {
   let m = 0;
   for (let y = Math.round(y0); y <= Math.round(y1); y++) for (let x = Math.round(x0); x <= Math.round(x1); x++) { const v = D[y * w + x]; if (v > m) m = v; }
   return m / 3;
+}
+
+// Ligaduras (y ligaduras de expresión): curva fina casi horizontal, de una sola línea por columna, que se comba.
+// No son la raya recta de la letra (sin curva) ni un regulador de cresc./dim. (dos líneas que se abren).
+export function findArcs(cl, cc, staves, heads) {
+  const { w, b } = cl, out = [];
+  cc.comps.forEach((c) => {
+    const cx = (c.x0 + c.x1) / 2, cy = (c.y0 + c.y1) / 2;
+    const si = staves.findIndex((s) => cx >= s.x0 - s.sp && cx <= s.x1 + s.sp && cy > s.lineY(0, cx) - s.sp * 3 && cy < s.lineY(4, cx) + s.sp * 3);
+    if (si < 0) return;
+    const sp = staves[si].sp, W = c.x1 - c.x0 + 1, H = c.y1 - c.y0 + 1;
+    if (W < sp * 1.2 || W > sp * 16 || H < sp * 0.25 || H > sp * 2.2 || W < H * 2) return;
+    // Columna a columna: tramos de tinta y altura media.
+    let runs = 0, cols = 0, thick = 0;
+    const mid = [];
+    for (let x = c.x0; x <= c.x1; x++) {
+      let r = 0, inR = false, n = 0, sy = 0;
+      for (let y = c.y0; y <= c.y1; y++) { const on = b[y * w + x] && cc.lab[y * w + x] === c.id; if (on) { n++; sy += y; if (!inR) r++; } inR = on; }
+      if (n) { cols++; runs += r; thick += n; mid.push([x, sy / n]); }
+    }
+    if (!cols || runs / cols > 1.25 || thick / cols > sp * 0.38) return;
+    const at = (f) => { const x = c.x0 + W * f; let best = null; mid.forEach((p) => { if (!best || Math.abs(p[0] - x) < Math.abs(best[0] - x)) best = p; }); return best[1]; };
+    const sag = at(0.5) - (at(0.1) + at(0.9)) / 2;
+    if (Math.abs(sag) < sp * 0.15) return; // recta: raya de la letra
+    // Que no sea parte de una nota (una cabeza dentro del arco no es ligadura).
+    if (heads.some((h) => h.staff === si && Math.abs(h.x - cx) < sp * 0.5 && Math.abs(h.y - cy) < sp * 0.4)) return;
+    out.push({ staff: si, x0: c.x0, x1: c.x1, y: cy, sag });
+  });
+  return out;
 }
