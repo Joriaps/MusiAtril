@@ -46,6 +46,7 @@ const MUSIC = /maestro|petrucci|opus|sonata|engraver font|jazz|broadway/i, NOTMU
 // Códigos de la distribución Sonata (byte bajo del carácter).
 const HEAD = { 0xCF: 1, 0xFA: 2, 0x77: 4, 0xC0: 1 }, CLAP = 0xC0, CLEF = { 0x26: 'G', 0x3F: 'F', 0x42: 'C', 0x56: 'G8' };
 const ACC = { 0x23: 1, 0x62: -1, 0x6E: 0, 0xBA: -2, 0xDC: 2 }, REST = { 0xB7: 'W', 0xEE: 2, 0xCE: 1, 0xE4: 0.5, 0xC5: 0.25 };
+const FERMATA = { 0x55: 1, 0x75: 1 };
 const FLAG = { 0x6A: 1, 0x4A: 1, 0x72: 2, 0x52: 2 };
 // Mac Roman → byte, por si pdf.js entrega Unicode en vez del área privada.
 const MACROMAN = "ÄÅÇÉÑÖÜáàâäãåçéèêëíìîïñóòôöõúùûü†°¢£§•¶ß®©™´¨≠ÆØ∞±≤≥¥µ∂∑∏π∫ªºΩæø¿¡¬√ƒ≈∆«»… ÀÃÕŒœ–—“”‘’÷◊ÿŸ⁄€‹›ﬁﬂ‡·‚„‰ÂÊÁËÈÍÎÏÌÓÔÒÚÛÙıˆ˜¯˘˙˚¸˝˛ˇ";
@@ -168,6 +169,42 @@ function staffMap(pages) {
   return map;
 }
 
+// Tresillos: un «3» pequeño encima o debajo de un grupo de notas (fuera del pentagrama, no es la cifra del compás).
+// El grupo son las columnas seguidas alrededor del número que suman tres veces la figura más corta; duran 2/3.
+function tuplets(P, st, sp, notes, rests) {
+  const nearest = (y) => P.staves.slice().sort((a, b) => Math.max(0, a.bot - y, y - a.top) - Math.max(0, b.bot - y, y - b.top))[0];
+  P.texts.filter((t) => /^\s*3\s*$/.test(t.s) && (t.y > st.top - sp * 0.1 ? t.y - st.top < sp * 5 : t.y < st.bot - sp * 0.6 && st.bot - t.y < sp * 6) && nearest(t.y) === st).forEach((t) => {
+    const above = t.y > st.top - sp * 0.1, two = notes.filter((n) => n.sx !== null && notes.some((m) => m.sx !== null && m.up !== n.up && Math.abs(m.x - n.x) < sp * 1.7)).length > notes.length * 0.15;
+    const x = t.x + (t.w || sp * 0.6) / 2;
+    const cols = [];
+    notes.filter((n) => !two || n.sx === null || n.up === above).forEach((n) => { const c = cols.find((q) => Math.abs(q.x - n.x) < sp * 0.35); if (c) { c.q = Math.min(c.q, n.q); c.items.push(n); } else cols.push({ x: n.x, q: n.q, items: [n] }); });
+    rests.filter((r) => !r.w && (!two || (above ? r.pos > -0.5 : r.pos < 0.5))).forEach((r) => cols.push({ x: r.x, q: r.q, items: [r] }));
+    cols.sort((a, b) => a.x - b.x);
+    if (!cols.length) return;
+    const i = cols.reduce((b, c, j) => (Math.abs(c.x - x) < Math.abs(cols[b].x - x) ? j : b), 0);
+    if (Math.abs(cols[i].x - x) > sp * 2.5) return;
+    let best = null;
+    for (let a = Math.max(0, i - 5); a <= i; a++) {
+      for (let b = i; b < Math.min(cols.length, a + 6); b++) {
+        const w = cols.slice(a, b + 1), u = Math.min(...w.map((c) => c.q)), s = w.reduce((v, c) => v + c.q, 0);
+        if (w.length < 2 || Math.abs(s - 3 * u) > 0.01 || w.some((c) => c.items.some((n) => n.tup))) continue;
+        if (cols[a].x > x + sp || cols[b].x < x - sp) continue;
+        const off = Math.abs((cols[a].x + cols[b].x) / 2 - x);
+        if (!best || off < best.off - 0.01) best = { off, w };
+      }
+    }
+    if (best) best.w.forEach((c) => c.items.forEach((n) => { n.q = n.q * 2 / 3; n.tup = true; }));
+  });
+}
+
+// Armadura: alteraciones entre la clave del principio y la primera nota, sin nota a su derecha. null si el pentagrama no empieza con clave.
+function keySigOf(G, st, clefs, heads, firstHead) {
+  const clef0 = clefs[0], sp = st.sp;
+  if (!clef0 || clef0.x >= st.x0 + sp * 8) return null;
+  const ks = G.filter((g) => ACC[g.c] !== undefined && ACC[g.c] !== 0 && g.x > clef0.x && g.x < firstHead - sp * 0.5 && !heads.some((h) => h.x > g.x && h.x - g.x < sp * 2.2 && Math.abs(h.y - g.y) < sp * 0.3));
+  return { ks, val: ks.length ? ks.length * Math.sign(ACC[ks[0].c]) : 0 };
+}
+
 function analyse(pages, opts = {}) {
   const smap = staffMap(pages), refOf = (st, k) => (smap.has(st) ? smap.get(st) : k);
   const voices = {}; // id → [{t, dur, midi, name}]
@@ -186,6 +223,14 @@ function analyse(pages, opts = {}) {
     const sysStart = ends.length ? best : 0, accPend = [];
     if (first === null) first = pi + ':' + si;
     const isFirst = first === pi + ':' + si;
+    // Cambio de tonalidad: si casi todos los pentagramas del sistema (sin el acompañamiento) empiezan con otra armadura, manda desde aquí.
+    if (!isFirst) {
+      const vals = [];
+      sys.forEach((st, k) => { if (accSet.has(refOf(st, k))) return; const G = P.glyphs.filter((g) => g.staff === st).sort((p, q) => p.x - q.x), sp = st.sp, heads = G.filter((g) => HEAD[g.c]); const r = keySigOf(G, st, G.filter((g) => CLEF[g.c] && g.y > st.bot - sp * 3 && g.y < st.top + sp * 3), heads, heads.length ? heads[0].x : st.x1); if (r) vals.push(r.val); });
+      const cnt = {}; vals.forEach((v) => { cnt[v] = (cnt[v] || 0) + 1; });
+      const top = Object.keys(cnt).map(Number).sort((p, q) => cnt[q] - cnt[p])[0];
+      if (top !== undefined && top !== key && cnt[top] >= Math.ceil(vals.length * 0.75)) key = top;
+    }
     sys.forEach((st, k) => {
       const G = P.glyphs.filter((g) => g.staff === st).sort((a, b) => a.x - b.x), sp = st.sp;
       const clefs = G.filter((g) => CLEF[g.c] && g.y > st.bot - sp * 3 && g.y < st.top + sp * 3);
@@ -194,11 +239,10 @@ function analyse(pages, opts = {}) {
       // Clave de sol con 8 debajo (tenor): «8» de Sibelius o el de OpusSpecial de Finale.
       clefs.forEach((c) => { if (c.c === 0x26 && G.some((g) => (g.c === 0x38 || (g.c === 0x1DC && /Special/.test(g.font))) && Math.abs(g.x - c.x - c.w / 2) < sp * 2 && g.y < c.y - sp)) c.oct = -1; });
       // Armadura: alteraciones entre la clave y la primera nota, sin nota a su derecha.
-      const clef0 = clefs[0];
-      if (clef0 && clef0.x < st.x0 + sp * 8) {
-        const ks = G.filter((g) => ACC[g.c] !== undefined && ACC[g.c] !== 0 && g.x > clef0.x && g.x < firstHead - sp * 0.5 && !heads.some((h) => h.x > g.x && h.x - g.x < sp * 2.2 && Math.abs(h.y - g.y) < sp * 0.3));
-        if (ks.length && k === 0 && isFirst) key = ks.length * Math.sign(ACC[ks[0].c]);
-        ks.forEach((g) => { g.keysig = true; });
+      const ksig0 = keySigOf(G, st, clefs, heads, firstHead);
+      if (ksig0) {
+        if (k === 0 && isFirst) key = ksig0.val;
+        ksig0.ks.forEach((g) => { g.keysig = true; });
       }
       // Compás.
       const digits = G.filter((g) => g.c >= 0x30 && g.c <= 0x39 && g.x < firstHead && g.y > st.bot - sp && g.y < st.top + sp && !g.keysig);
@@ -259,6 +303,7 @@ function analyse(pages, opts = {}) {
         const m = notes.filter((o) => o.sx !== null && Math.abs(o.x - n.x) < sp * 0.35 && n.y >= o.sy0 - sp * 0.9 && n.y <= o.sy1 + sp * 0.9)[0];
         if (m) { n.sx = m.sx; n.up = m.up; n.sy0 = m.sy0; n.sy1 = m.sy1; n.q = m.q; }
       });
+      tuplets(P, st, sp, notes, rests);
       // Alteraciones: duran hasta la barra de compás, por posición en el pentagrama.
       const memo = {};
       notes.sort((a, b) => a.x - b.x).forEach((n) => {
@@ -324,7 +369,7 @@ function analyse(pages, opts = {}) {
           if (j && near(lane[j - 1].x, e.x) && sp && Math.abs(lane[j - 1].x - e.x) < sp * 0.3) return;
           const bk = id + '|' + pi + ':' + si + ':' + bars.filter((b) => b < e.x).length; barSum[bk] = (barSum[bk] || 0) + e.q; if (e.ns || !e.w) barReal[bk] = true;
           const t = timeOf[id];
-          if (e.ns) e.ns.forEach((n) => voices[id].push({ t, dur: e.q, midi: n.midi, name: n.name, pg: pi, x: n.x, y: n.y, sp, sys: si, end: st.x1 }));
+          if (e.ns) e.ns.forEach((n) => voices[id].push({ t, dur: e.q, midi: n.midi, name: n.name, d: n.d, acc: n.acc !== null, pg: pi, x: n.x, y: n.y, sp, sys: si, end: st.x1 }));
           else voices[id].push({ t, dur: e.q, rest: true, w: e.w, pg: pi, sys: si, x: e.x, y: i ? st.bot - sp * 1.5 : st.top + sp * 1.5 });
           timeOf[id] = t + e.q;
         });
@@ -355,8 +400,8 @@ function analyse(pages, opts = {}) {
     const v = voices[id], out = [];
     v.forEach((n) => {
       let prev = null;
-      for (let j = out.length - 1; j >= 0 && j >= out.length - 12; j--) if (!out[j].rest && out[j].midi === n.midi) { prev = out[j]; break; }
-      if (prev && !prev.rest && !n.rest && prev.midi === n.midi && Math.abs(prev.t + prev.dur - n.t) < 0.01) {
+      for (let j = out.length - 1; j >= 0 && j >= out.length - 12; j--) if (!out[j].rest && (out[j].midi === n.midi || (n.d !== undefined && out[j].d === n.d && !n.acc && Math.abs(out[j].midi - n.midi) <= 2))) { prev = out[j]; break; }
+      if (prev && !prev.rest && !n.rest && Math.abs(prev.t + prev.dur - n.t) < 0.01) {
         const arcs = pages[prev.pg].arcs, sp = prev.sp;
         const same = prev.pg === n.pg && prev.sys === n.sys && arcs.some((a) => a.x0 > prev.x - sp * 0.5 && a.x0 < prev.x + sp * 3 && a.x1 > n.x - sp * 2.5 && a.x1 < n.x + sp * 1.5 && Math.abs(a.y - prev.y) < sp * 2.2);
         const over = (prev.pg !== n.pg || prev.sys !== n.sys) && arcs.some((a) => a.x0 > prev.x - sp * 0.5 && a.x0 < prev.x + sp * 3 && a.x1 > prev.end - sp * 3 && Math.abs(a.y - prev.y) < sp * 2.2);
@@ -375,23 +420,58 @@ function analyse(pages, opts = {}) {
   });
   const tAt = (pg, sys, x) => { const here = all.filter((n) => n.pg === pg && n.sys === sys), r = here.filter((n) => n.x > x); return r.length ? Math.min(...r.map((n) => n.t)) : here.length ? Math.max(...here.map((n) => n.t + n.dur)) : null; };
   voltas.forEach((v) => { v.t0 = tAt(v.pg, v.sys, v.x0); v.t1 = tAt(v.pg, v.sys, v.x1); });
+  // Expresión: calderones (se alarga la nota), «rit.» hasta «a tempo» o el final, y cambios de metrónomo a mitad de obra.
+  const fullBar = beats * 4 / beatType, endT = all.length ? Math.max(...all.map((n) => n.t + n.dur)) : 0, fermatas = [], rits = [], tempos = [];
+  const sysOfY = (P, y) => { let best = -1, bd = 1e9; P.systems.forEach((sy, i) => { const top = Math.max(...sy.map((q) => q.top)), bot = Math.min(...sy.map((q) => q.bot)), d = Math.max(0, bot - y, y - top); if (d < bd) { bd = d; best = i; } }); return bd < 60 ? best : -1; };
+  pages.forEach((P, pi) => {
+    P.glyphs.filter((g) => FERMATA[g.c] && g.staff).forEach((g) => {
+      const si = P.systems.findIndex((sy) => sy.indexOf(g.staff) >= 0), sp = g.staff.sp, cx = g.x + (g.w || sp * 2) / 2;
+      const n = all.filter((e) => e.pg === pi && e.sys === si && Math.abs(e.x + sp * 0.6 - cx) < sp * 1.3).sort((a, b) => Math.abs(a.x - cx) - Math.abs(b.x - cx))[0];
+      if (n && !fermatas.some((f) => Math.abs(f[0] - n.t) < 0.01)) fermatas.push([+n.t.toFixed(4), +n.dur.toFixed(4)]);
+    });
+    const rows = {};
+    P.texts.filter((t) => t.s.trim()).forEach((t) => { const k = Math.round(t.y); (rows[k] = rows[k] || []).push(t); });
+    Object.keys(rows).forEach((y) => {
+      const r = rows[y].sort((a, b) => a.x - b.x), l = r.map((t) => t.s).join('').trim(), si = sysOfY(P, +y);
+      if (si < 0 || l.length > 40) return;
+      const t = tAt(pi, si, r[0].x);
+      if (t === null) return;
+      if (/^(al final:?\s*)?(rit|rall|ritard|rallent|allarg)/i.test(l)) rits.push({ t, molto: /molto|mucho|molt\b/i.test(l), last: /^al final/i.test(l) });
+      else if (/^(a\s*tempo|tempo\s*(i|1|primo)\b)/i.test(l)) rits.push({ t, atempo: true });
+      else { const b = metro(l, beatType === 8 && beats % 3 === 0 && beats >= 6); if (b && pi + ':' + si !== first) tempos.push([+t.toFixed(4), b]); }
+    });
+  });
+  const ritOut = [];
+  rits.sort((a, b) => a.t - b.t).forEach((r, i) => {
+    if (r.atempo || (ritOut.length && Math.abs(ritOut[ritOut.length - 1][0] - r.t) < 0.01)) return;
+    const nxt = rits.slice(i + 1).filter((q) => q.atempo)[0];
+    const t1 = nxt ? nxt.t : endT - r.t <= fullBar * 8 ? endT : r.t + fullBar * 4;
+    if (t1 > r.t) ritOut.push([+r.t.toFixed(4), +t1.toFixed(4), r.molto ? 0.5 : 0.65, r.last ? 1 : 0]);
+  });
+  const tempoOut = tempos.sort((a, b) => a[0] - b[0]).filter((q, i, A) => !i || Math.abs(A[i - 1][0] - q[0]) > 0.01);
   // Compases: duración de cada uno según la primera voz; el primero corto es anacrusa (compás 0).
   const v0 = Object.keys(voices).sort()[0], full = beats * 4 / beatType;
   const sums = Object.keys(barSum).filter((k) => k.startsWith(v0 + '|')).map((k) => barSum[k]);
   const pickup = sums.length && sums[0] < full - 0.01 ? sums[0] : 0;
-  return { barReal, first: first || '0:0', voices, key, beats, beatType, warn, barSum, ties, pickup, repeats: repeats.filter((r) => r.t !== null).map((r) => ({ t: +r.t.toFixed(4), type: r.type })), voltas: voltas.filter((v) => v.t0 !== null).map((v) => ({ n: v.n, t0: +v.t0.toFixed(4), t1: +v.t1.toFixed(4) })) };
+  return { barReal, first: first || '0:0', voices, key, beats, beatType, warn, barSum, ties, pickup, repeats: repeats.filter((r) => r.t !== null).map((r) => ({ t: +r.t.toFixed(4), type: r.type })), voltas: voltas.filter((v) => v.t0 !== null).map((v) => ({ n: v.n, t0: +v.t0.toFixed(4), t1: +v.t1.toFixed(4) })), fermatas: fermatas.sort((a, b) => a[0] - b[0]), rits: ritOut, tempos: tempoOut };
 }
 
 // Tempo indicado en la primera página: número de metrónomo («q = 90») o palabra (Andante…). Si no hay, 80.
 const WORDS = [[/\bgrave\b/i, 40], [/larghetto/i, 60], [/\blargo\b/i, 50], [/\blent[oe]?\b|\bslowly\b/i, 56], [/adagio/i, 66], [/andantino/i, 84], [/andante/i, 76], [/\bmoderat[oe]?\b|moderately|\bmedium\b/i, 100], [/allegretto/i, 108], [/allegro|\balegre\b|brightly/i, 126], [/vivace|\bviu\b|\bvivo\b/i, 144], [/\bpresto\b/i, 168]];
+function metro(l, compound) {
+  const m = /(^|[^a-z])([qhe♩♪])\s*(\.?)\s*=\s*(?:ca?\.?\s*)?(\d{2,3})/i.exec(l);
+  if (!m) return 0;
+  const u = { q: 1, '♩': 1, h: 2, e: 0.5, '♪': 0.5 }[m[2].toLowerCase()] * (m[3] ? 1.5 : 1);
+  // En 6/8, 9/8, 12/8 una «corchea = 46» tan lenta es en realidad la negra con puntillo.
+  const unit = compound && u === 0.5 && +m[4] < 72 ? 1.5 : u;
+  return Math.round(+m[4] * unit);
+}
 export function tempoOf(page, beats, beatType) {
   const compound = beatType === 8 && beats % 3 === 0 && beats >= 6;
   const rows = {};
   page.texts.forEach((t) => { const k = Math.round(t.y); (rows[k] = rows[k] || []).push(t); });
   const lines = Object.keys(rows).map(Number).sort((a, b) => b - a).map((y) => rows[y].sort((a, b) => a.x - b.x).map((t) => t.s).join(''));
-  for (const l of lines) { const m = /(^|[^a-z])([qhe♩♪])\s*(\.?)\s*=\s*(?:ca?\.?\s*)?(\d{2,3})/i.exec(l); if (m) { const u = { q: 1, '♩': 1, h: 2, e: 0.5, '♪': 0.5 }[m[2].toLowerCase()] * (m[3] ? 1.5 : 1); // En 6/8, 9/8, 12/8 una «corchea = 46» tan lenta es en realidad la negra con puntillo.
-      const unit = compound && u === 0.5 && +m[4] < 72 ? 1.5 : u;
-      return { bpm: Math.round(+m[4] * unit), origen: 'metrónomo', texto: l.trim() }; } }
+  for (const l of lines) { const b = metro(l, compound); if (b) return { bpm: b, origen: 'metrónomo', texto: l.trim() }; }
   // Palabra: la que aparece antes en la línea («Andante non troppo largo» es Andante).
   for (const l of lines) {
     if (l.length > 60) continue;
@@ -413,7 +493,7 @@ export function analyseAll(pages, opts = {}) {
 }
 
 // Versión del lector: si cambia, se vuelven a leer las partituras guardadas.
-export const VERSION = 5;
+export const VERSION = 6;
 
 // Nombres de las voces a partir del nombre de cada pentagrama (S., A., Veu 1, Piano…).
 const ABBR = [[/^(s|sop|soprano|soprani|tiples?)\.?$/i, 'Soprano'], [/^(a|c|alt|alto|contralt|contralto)\.?$/i, 'Contralto'], [/^(t|ten|tenor|tenore)\.?$/i, 'Tenor'], [/^(b|bs|bajo|baix|bass|basso|bar)\.?$/i, 'Bajo'], [/^(p|pno|piano)\.?$/i, 'Piano']];
@@ -466,5 +546,5 @@ export function summarize(pages, opts) {
   const longest = ids.filter((id) => !/p$/.test(id)).map((id) => ks.filter((k) => k.indexOf(id + '|') === 0)).sort((a, b) => b.length - a.length)[0] || [];
   const barras = [];
   longest.reduce((t, k) => { barras.push(Math.round(t * 10000) / 10000); return t + r.barSum[k]; }, 0);
-  return { version: VERSION, barras, primerCompas: r.pickup ? 0 : 1, compas: [r.beats, r.beatType], anacrusa: r.pickup, repes: r.repeats, casillas: r.voltas, tempo, bpm: tempo.bpm, fiable: ks.length ? Math.round(ok / ks.length * 100) : 0, voces };
+  return { version: VERSION, barras, primerCompas: r.pickup ? 0 : 1, compas: [r.beats, r.beatType], anacrusa: r.pickup, repes: r.repeats, casillas: r.voltas, calderones: r.fermatas, rit: r.rits, metronomos: r.tempos, tempo, bpm: tempo.bpm, fiable: ks.length ? Math.round(ok / ks.length * 100) : 0, voces };
 }
