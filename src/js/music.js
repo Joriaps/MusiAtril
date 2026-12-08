@@ -47,6 +47,8 @@ const MUSIC = /maestro|petrucci|opus|sonata|engraver font|jazz|broadway/i, NOTMU
 const HEAD = { 0xCF: 1, 0xFA: 2, 0x77: 4, 0xC0: 1 }, CLAP = 0xC0, CLEF = { 0x26: 'G', 0x3F: 'F', 0x42: 'C', 0x56: 'G8' };
 const ACC = { 0x23: 1, 0x62: -1, 0x6E: 0, 0xBA: -2, 0xDC: 2 }, REST = { 0xB7: 'W', 0xEE: 2, 0xCE: 1, 0xE4: 0.5, 0xC5: 0.25 };
 const FERMATA = { 0x55: 1, 0x75: 1 };
+// Matices (fuente Sonata) → volumen relativo (mf = 1).
+const DYN = { 0xB8: 0.35, 0xB9: 0.45, 0x70: 0.6, 0x50: 0.78, 0x46: 1, 0x66: 1.2, 0xC4: 1.35, 0xEC: 1.45 };
 const FLAG = { 0x6A: 1, 0x4A: 1, 0x72: 2, 0x52: 2 };
 // Mac Roman → byte, por si pdf.js entrega Unicode en vez del área privada.
 const MACROMAN = "ÄÅÇÉÑÖÜáàâäãåçéèêëíìîïñóòôöõúùûü†°¢£§•¶ß®©™´¨≠ÆØ∞±≤≥¥µ∂∑∏π∫ªºΩæø¿¡¬√ƒ≈∆«»… ÀÃÕŒœ–—“”‘’÷◊ÿŸ⁄€‹›ﬁﬂ‡·‚„‰ÂÊÁËÈÍÎÏÌÓÔÒÚÛÙıˆ˜¯˘˙˚¸˝˛ˇ";
@@ -270,6 +272,24 @@ function analyse(pages, opts = {}) {
       const bars = P.V.filter((v) => v.y1 >= st.top - sp * 0.4 && v.y0 <= st.bot + sp * 0.4 && onLine(v.y0) && onLine(v.y1) && v.x > st.x0 + sp && !isStem(v)).map((v) => v.x).sort((a, b) => a - b);
       const clefAt = (x) => { let c = null; clefs.forEach((q) => { if (q.x <= x) c = q; }); return c || clefs[0] || { c: 0x26 }; };
       const base = (c) => { const t = CLEF[c.c]; const d = t === 'F' ? 18 : t === 'C' ? 24 : t === 'G8' ? 23 : 30; return d + (c.oct ? 7 * c.oct : 0); };
+      // Cambio de tonalidad a mitad de sistema: tras una barra, alteraciones sueltas (sin nota a su derecha) antes de la
+      // primera nota, en el orden de una armadura (Fa Do Sol… o Si Mi La…). Tras la última barra es la de cortesía: no cuenta.
+      const keyChg = [];
+      bars.forEach((bx) => {
+        const nh = heads.filter((h) => h.x > bx + 1)[0];
+        if (!nh) return;
+        const ac = G.filter((g) => ACC[g.c] !== undefined && !g.keysig && g.x > bx && g.x < nh.x - sp * 0.5 && !heads.some((h) => h.x > g.x && h.x - g.x < sp * 2.2 && Math.abs(h.y - g.y) < sp * 0.3));
+        if (!ac.length) return;
+        const letterOf = (g) => ((base(clefAt(g.x)) + Math.round((g.y - st.bot) / (sp / 2))) % 7 + 7) % 7;
+        const nn = ac.filter((g) => ACC[g.c] !== 0), nat = ac.filter((g) => ACC[g.c] === 0);
+        const sgn = nn.length ? Math.sign(ACC[nn[0].c]) : 0, order = sgn > 0 ? SHARPS : FLATS;
+        const okNew = nn.every((g, j) => Math.sign(ACC[g.c]) === sgn && letterOf(g) === order[j]);
+        const okNat = nat.every((g) => SHARPS.slice(0, nat.length).includes(letterOf(g)) || FLATS.slice(0, nat.length).includes(letterOf(g)));
+        if (!okNew || !okNat) return;
+        ac.forEach((g) => { g.keysig = true; });
+        keyChg.push({ x: bx, val: nn.length * sgn });
+      });
+      const keyAt = (x) => { let v = key; keyChg.forEach((c) => { if (c.x < x) v = c.val; }); return v; };
       // Notas: posición, plica y duración.
       // Cada puntillo es de la cabeza más cercana a su izquierda.
       const dotOwner = (g) => heads.filter((h) => g.x > h.x + h.w * 0.8 && g.x < h.x + h.w + sp * 2.2).sort((p, q) => Math.abs(p.y - g.y) - Math.abs(q.y - g.y) || q.x - p.x)[0];
@@ -310,7 +330,7 @@ function analyse(pages, opts = {}) {
         const kk = n.bar + ':' + n.step;
         if (n.acc !== null) memo[kk] = n.acc;
         const letter = ((n.d % 7) + 7) % 7, oct = Math.floor(n.d / 7);
-        const ksig = key > 0 && SHARPS.slice(0, key).includes(letter) ? 1 : key < 0 && FLATS.slice(0, -key).includes(letter) ? -1 : 0;
+        const kx = keyAt(n.x), ksig = kx > 0 && SHARPS.slice(0, kx).includes(letter) ? 1 : kx < 0 && FLATS.slice(0, -kx).includes(letter) ? -1 : 0;
         const alt = kk in memo ? memo[kk] : ksig;
         if (n.clap) { n.midi = -1; n.name = 'Palmada'; return; }
         n.midi = 12 * (oct + 1) + SEMI[letter] + alt;
@@ -421,9 +441,13 @@ function analyse(pages, opts = {}) {
   const tAt = (pg, sys, x) => { const here = all.filter((n) => n.pg === pg && n.sys === sys), r = here.filter((n) => n.x > x); return r.length ? Math.min(...r.map((n) => n.t)) : here.length ? Math.max(...here.map((n) => n.t + n.dur)) : null; };
   voltas.forEach((v) => { v.t0 = tAt(v.pg, v.sys, v.x0); v.t1 = tAt(v.pg, v.sys, v.x1); });
   // Expresión: calderones (se alarga la nota), «rit.» hasta «a tempo» o el final, y cambios de metrónomo a mitad de obra.
-  const fullBar = beats * 4 / beatType, endT = all.length ? Math.max(...all.map((n) => n.t + n.dur)) : 0, fermatas = [], rits = [], tempos = [];
+  const fullBar = beats * 4 / beatType, endT = all.length ? Math.max(...all.map((n) => n.t + n.dur)) : 0, fermatas = [], rits = [], tempos = [], marks = [];
   const sysOfY = (P, y) => { let best = -1, bd = 1e9; P.systems.forEach((sy, i) => { const top = Math.max(...sy.map((q) => q.top)), bot = Math.min(...sy.map((q) => q.bot)), d = Math.max(0, bot - y, y - top); if (d < bd) { bd = d; best = i; } }); return bd < 60 ? best : -1; };
   pages.forEach((P, pi) => {
+    P.glyphs.filter((g) => (g.c === 0x25 || g.c === 0xDE) && g.staff).forEach((g) => {
+      const si = P.systems.findIndex((sy) => sy.indexOf(g.staff) >= 0), t = si < 0 ? null : tAt(pi, si, g.x);
+      if (t !== null) marks.push({ k: g.c === 0x25 ? 'segno' : 'codaSigno', t });
+    });
     P.glyphs.filter((g) => FERMATA[g.c] && g.staff).forEach((g) => {
       const si = P.systems.findIndex((sy) => sy.indexOf(g.staff) >= 0), sp = g.staff.sp, cx = g.x + (g.w || sp * 2) / 2;
       const n = all.filter((e) => e.pg === pi && e.sys === si && Math.abs(e.x + sp * 0.6 - cx) < sp * 1.3).sort((a, b) => Math.abs(a.x - cx) - Math.abs(b.x - cx))[0];
@@ -436,7 +460,14 @@ function analyse(pages, opts = {}) {
       if (si < 0 || l.length > 40) return;
       const t = tAt(pi, si, r[0].x);
       if (t === null) return;
-      if (/^(al final:?\s*)?(rit|rall|ritard|rallent|allarg)/i.test(l)) rits.push({ t, molto: /molto|mucho|molt\b/i.test(l), last: /^al final/i.test(l) });
+      // Saltos: D.C., D.S., Fine, «To Coda» y Coda. Lo que va al final de un compás cuenta desde su borde derecho.
+      const xr = r[r.length - 1].x + (r[r.length - 1].w || 0), tr = tAt(pi, si, xr);
+      if (/^(d\.\s?c\b|da\s+capo)/i.test(l)) marks.push({ k: 'dc', t: tr, alCoda: /coda/i.test(l), alFine: /fine/i.test(l) });
+      else if (/^(d\.\s?s\b|dal\s+segno)/i.test(l)) marks.push({ k: 'ds', t: tr, alCoda: /coda/i.test(l), alFine: /fine/i.test(l) });
+      else if (/^fine\.?$/i.test(l)) marks.push({ k: 'fine', t: tr });
+      else if (/^(to|al|a\s+la|a)\s+coda/i.test(l)) marks.push({ k: 'toCoda', t: tr });
+      else if (/^coda\.?$/i.test(l)) marks.push({ k: 'codaTxt', t });
+      else if (/^(al final:?\s*)?(rit|rall|ritard|rallent|allarg)/i.test(l)) rits.push({ t, molto: /molto|mucho|molt\b/i.test(l), last: /^al final/i.test(l) });
       else if (/^(a\s*tempo|tempo\s*(i|1|primo)\b)/i.test(l)) rits.push({ t, atempo: true });
       else { const b = metro(l, beatType === 8 && beats % 3 === 0 && beats >= 6); if (b && pi + ':' + si !== first) tempos.push([+t.toFixed(4), b]); }
     });
@@ -448,12 +479,45 @@ function analyse(pages, opts = {}) {
     const t1 = nxt ? nxt.t : endT - r.t <= fullBar * 8 ? endT : r.t + fullBar * 4;
     if (t1 > r.t) ritOut.push([+r.t.toFixed(4), +t1.toFixed(4), r.molto ? 0.5 : 0.65, r.last ? 1 : 0]);
   });
+  // Matices: en coro van encima del pentagrama (debajo va la letra). Uno bastante por debajo de un pentagrama es del
+  // siguiente; sin pentagrama cerca, del de debajo. Los del piano valen para las dos manos.
+  const dyn = {};
+  pages.forEach((P, pi) => P.glyphs.filter((g) => DYN[g.c]).forEach((g) => {
+    let s = g.staff;
+    const sysOf = (q) => P.systems.findIndex((sy) => sy.indexOf(q) >= 0);
+    if (!s) s = P.staves.filter((o) => o.top < g.y && g.y - o.top < o.sp * 10).sort((a, b) => b.top - a.top)[0];
+    else if (g.y < s.bot - s.sp * 2.5) { const nb = P.staves.filter((o) => o.top < s.bot && sysOf(o) === sysOf(s)).sort((a, b) => b.top - a.top)[0]; if (nb && g.y - nb.top < s.bot - g.y + s.sp * 2) s = nb; }
+    if (!s) return;
+    const si = sysOf(s);
+    if (si < 0) return;
+    const kk = refOf(s, P.systems[si].indexOf(s));
+    const ids = Object.keys(voices).filter((id) => (accSet.has(kk) ? /p$/.test(id) : parseInt(id, 10) === kk && !/p$/.test(id)));
+    const evs = [].concat(...ids.map((id) => voices[id])).filter((n) => n.pg === pi && n.sys === si && n.x >= g.x - s.sp * 1.5);
+    if (!evs.length) return;
+    const t = +Math.min(...evs.map((n) => n.t)).toFixed(4);
+    ids.forEach((id) => { const l = (dyn[id] = dyn[id] || []); if (!l.some((d) => Math.abs(d[0] - t) < 0.01)) l.push([t, DYN[g.c]]); });
+  }));
+  Object.keys(dyn).forEach((id) => dyn[id].sort((a, b) => a[0] - b[0]));
+  // Un solo salto (el primero D.C. o D.S.); el segno, el Fine y la Coda que le corresponden.
+  const jump = marks.filter((m) => (m.k === 'dc' || m.k === 'ds') && m.t !== null).sort((a, b) => a.t - b.t)[0];
+  let saltos = null;
+  if (jump) {
+    const of = (k) => marks.filter((m) => m.k === k && m.t !== null).sort((a, b) => a.t - b.t);
+    const segno = of('segno').filter((m) => m.t < jump.t)[0], fine = of('fine')[0];
+    const codas = of('codaSigno').concat(of('codaTxt')).sort((a, b) => a.t - b.t), to = of('toCoda')[0];
+    const toCoda = to ? to.t : codas.length >= 2 ? codas[0].t : null, coda = codas.filter((m) => m.t >= jump.t - 0.01).pop();
+    if (jump.k === 'dc' || segno) {
+      saltos = { tipo: jump.k, t: +jump.t.toFixed(4), desde: jump.k === 'ds' ? +segno.t.toFixed(4) : 0 };
+      if ((jump.alCoda || (!jump.alFine && !fine)) && toCoda !== null && coda && coda.t > toCoda) { saltos.hasta = +toCoda.toFixed(4); saltos.coda = +coda.t.toFixed(4); }
+      else if (fine && fine.t <= jump.t + 0.01) saltos.hasta = +fine.t.toFixed(4);
+    }
+  }
   const tempoOut = tempos.sort((a, b) => a[0] - b[0]).filter((q, i, A) => !i || Math.abs(A[i - 1][0] - q[0]) > 0.01);
   // Compases: duración de cada uno según la primera voz; el primero corto es anacrusa (compás 0).
   const v0 = Object.keys(voices).sort()[0], full = beats * 4 / beatType;
   const sums = Object.keys(barSum).filter((k) => k.startsWith(v0 + '|')).map((k) => barSum[k]);
   const pickup = sums.length && sums[0] < full - 0.01 ? sums[0] : 0;
-  return { barReal, first: first || '0:0', voices, key, beats, beatType, warn, barSum, ties, pickup, repeats: repeats.filter((r) => r.t !== null).map((r) => ({ t: +r.t.toFixed(4), type: r.type })), voltas: voltas.filter((v) => v.t0 !== null).map((v) => ({ n: v.n, t0: +v.t0.toFixed(4), t1: +v.t1.toFixed(4) })), fermatas: fermatas.sort((a, b) => a[0] - b[0]), rits: ritOut, tempos: tempoOut };
+  return { barReal, first: first || '0:0', voices, key, beats, beatType, warn, barSum, ties, pickup, repeats: repeats.filter((r) => r.t !== null).map((r) => ({ t: +r.t.toFixed(4), type: r.type })), voltas: voltas.filter((v) => v.t0 !== null).map((v) => ({ n: v.n, t0: +v.t0.toFixed(4), t1: +v.t1.toFixed(4) })), fermatas: fermatas.sort((a, b) => a[0] - b[0]), rits: ritOut, tempos: tempoOut, saltos, dyn };
 }
 
 // Tempo indicado en la primera página: número de metrónomo («q = 90») o palabra (Andante…). Si no hay, 80.
@@ -493,7 +557,7 @@ export function analyseAll(pages, opts = {}) {
 }
 
 // Versión del lector: si cambia, se vuelven a leer las partituras guardadas.
-export const VERSION = 6;
+export const VERSION = 7;
 
 // Nombres de las voces a partir del nombre de cada pentagrama (S., A., Veu 1, Piano…).
 const ABBR = [[/^(s|sop|soprano|soprani|tiples?)\.?$/i, 'Soprano'], [/^(a|c|alt|alto|contralt|contralto)\.?$/i, 'Contralto'], [/^(t|ten|tenor|tenore)\.?$/i, 'Tenor'], [/^(b|bs|bajo|baix|bass|basso|bar)\.?$/i, 'Bajo'], [/^(p|pno|piano)\.?$/i, 'Piano']];
@@ -540,11 +604,11 @@ export function summarize(pages, opts) {
   const full = r.beats * 4 / r.beatType, ks = Object.keys(r.barSum);
   const ok = ks.filter((k) => Math.abs(r.barSum[k] - full) < 0.01 || (r.pickup && k.endsWith('|' + r.first + ':0') && Math.abs(r.barSum[k] - r.pickup) < 0.01)).length;
   const nm = names(pages, ids, r.voices), tempo = tempoOf(pages.filter((P) => P.systems.length)[0] || pages[0], r.beats, r.beatType);
-  const voces = ids.map((id, i) => ({ nombre: nm[i], acomp: /p$/.test(id), notas: r.voices[id].filter((n) => !n.rest).map((n) => [Math.round(n.t * 10000) / 10000, Math.round(n.dur * 10000) / 10000, n.midi, n.pg + 1]) })).filter((v) => v.notas.length);
+  const voces = ids.map((id, i) => ({ nombre: nm[i], acomp: /p$/.test(id), notas: r.voices[id].filter((n) => !n.rest).map((n) => [Math.round(n.t * 10000) / 10000, Math.round(n.dur * 10000) / 10000, n.midi, n.pg + 1]), matices: (r.dyn || {})[id] })).filter((v) => v.notas.length);
   if (!voces.length) return empty;
   // Dónde empieza cada compás (sirve aunque cambie el compás o haya anacrusa): según la voz con más compases.
   const longest = ids.filter((id) => !/p$/.test(id)).map((id) => ks.filter((k) => k.indexOf(id + '|') === 0)).sort((a, b) => b.length - a.length)[0] || [];
   const barras = [];
   longest.reduce((t, k) => { barras.push(Math.round(t * 10000) / 10000); return t + r.barSum[k]; }, 0);
-  return { version: VERSION, barras, primerCompas: r.pickup ? 0 : 1, compas: [r.beats, r.beatType], anacrusa: r.pickup, repes: r.repeats, casillas: r.voltas, calderones: r.fermatas, rit: r.rits, metronomos: r.tempos, tempo, bpm: tempo.bpm, fiable: ks.length ? Math.round(ok / ks.length * 100) : 0, voces };
+  return { version: VERSION, barras, primerCompas: r.pickup ? 0 : 1, compas: [r.beats, r.beatType], anacrusa: r.pickup, repes: r.repeats, casillas: r.voltas, calderones: r.fermatas, rit: r.rits, metronomos: r.tempos, saltos: r.saltos, tempo, bpm: tempo.bpm, fiable: ks.length ? Math.round(ok / ks.length * 100) : 0, voces };
 }

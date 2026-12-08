@@ -91,13 +91,13 @@ try {
     check(p2 !== pages, 'pasa página solo: ' + pages.split('·').pop().trim() + ' → ' + p2.split('·').pop().trim());
     await click('Pausa');
   }
-  // Calderones y «rit.»: el botón sale solo si la partitura los tiene; se puede quitar y sigue sonando.
-  const exprBtn = () => page.evaluate(() => { const b = [...document.querySelectorAll('.player button')].find((x) => x.textContent === 'Calderones y rit.'); return b ? b.className : null; });
+  // Expresión (matices, calderones, «rit.»): el botón sale solo si la partitura los tiene; se puede quitar y sigue sonando.
+  const exprBtn = () => page.evaluate(() => { const b = [...document.querySelectorAll('.player button')].find((x) => x.textContent === 'Expresión'); return b ? b.className : null; });
   if ((await exprBtn()) !== null) {
-    await click('▶ Tocar'); await sleep(800); await click('Calderones y rit.'); await sleep(1200);
-    check(!/\bon\b/.test(await exprBtn()) && await page.evaluate(() => /Pausa/.test(document.querySelector('.player .main').textContent)), 'se pueden quitar los calderones y «rit.» mientras suena');
-    await click('Pausa'); await click('Calderones y rit.');
-  } else console.log('   (esta partitura no tiene calderones ni «rit.»)');
+    await click('▶ Tocar'); await sleep(800); await click('Expresión'); await sleep(1200);
+    check(!/\bon\b/.test(await exprBtn()) && await page.evaluate(() => /Pausa/.test(document.querySelector('.player .main').textContent)), 'se puede quitar la expresión mientras suena');
+    await click('Pausa'); await click('Expresión');
+  } else console.log('   (esta partitura no tiene matices, calderones ni «rit.»)');
   await click('Cerrar', '.player button'); await sleep(300);
   check(!(await page.$('.player')), 'se cierra');
   // La segunda vez no vuelve a leer: está guardado.

@@ -51,7 +51,7 @@ export function playerPanel(view, o) {
     score.compases = score.uno + score.barras.length - 1;
     score.plan = plan(score);
     score.warp = warp(score, false); score.warpF = warp(score, true); score.llano = warp({ fin: score.fin, bpm: score.bpm }, false);
-    score.hayExpr = !!((score.calderones || []).length || (score.rit || []).length || (score.metronomos || []).length);
+    score.hayExpr = !!((score.calderones || []).length || (score.rit || []).length || (score.metronomos || []).length || score.voces.some((v) => v.matices && v.matices.length));
     est = score.voces.map((v) => ({ oir: true, vol: v.acomp ? 0.45 : 0.85 }));
     desde = score.uno;
     draw();
@@ -62,20 +62,32 @@ export function playerPanel(view, o) {
   const compasDe = (t) => { let i = 0; while (i + 1 < score.barras.length && score.barras[i + 1] <= t + 0.001) i++; return score.uno + i; };
   const bpm = () => Math.round(score.bpm * vel);
   // Orden con repeticiones y casillas: tramos [desde, hasta] del tiempo escrito.
+  // Con D.C. o D.S.: la primera vez hasta el salto; luego desde el principio o el segno hasta el Fine o el «To Coda»
+  // (sin repetir y sin las primeras casillas) y, si hay, la Coda hasta el final.
   function plan(p) {
-    const marks = (p.repes || []).slice().sort((a, b) => a.t - b.t), out = [], hechos = [];
+    const S = p.saltos, fin1 = S ? Math.min(S.t, p.fin) : p.fin;
+    const marks = (p.repes || []).filter((m) => m.t <= fin1 + 0.001).sort((a, b) => a.t - b.t), out = [], hechos = [];
     let pos = 0;
     for (let n = 0; n < 50; n++) {
       const fin = marks.filter((m) => m.type === 'end' && m.t > pos + 0.001 && hechos.indexOf(m) < 0)[0];
-      if (!fin) { out.push([pos, p.fin]); break; }
+      if (!fin) { out.push([pos, fin1]); break; }
       const ini = marks.filter((m) => m.type === 'start' && m.t < fin.t).pop(), from = ini ? ini.t : 0;
       const c1 = (p.casillas || []).filter((c) => c.n === 1 && c.t0 < fin.t && c.t1 >= fin.t - 0.01)[0];
       out.push([pos, fin.t]); hechos.push(fin);
       if (c1) { out.push([from, c1.t0]); pos = c1.t1; } else pos = from;
     }
+    if (S) {
+      const hasta = S.hasta !== undefined ? S.hasta : fin1;
+      let at = S.desde;
+      (p.casillas || []).filter((c) => c.n === 1 && c.t0 >= at - 0.01 && c.t1 <= hasta + 0.01).sort((a, b) => a.t0 - b.t0).forEach((c) => { if (c.t0 > at + 0.001) out.push([at, c.t0]); at = c.t1; });
+      if (hasta > at + 0.001) out.push([at, hasta]);
+      if (S.coda !== undefined && S.coda < p.fin) out.push([S.coda, p.fin]);
+    }
     return out;
   }
 
+  // Matiz (p, mf, f…) que manda en el momento t de una voz: volumen relativo, mf = 1.
+  function matiz(v, t) { let m = 1; (v.matices || []).forEach((d) => { if (d[0] <= t + 0.001) m = d[1]; }); return Math.min(1.3, m); }
   // Expresión: el tiempo escrito se estira en los calderones (hasta el doble), en los «rit.» (frena poco a poco hasta
   // el final del tramo) y con los cambios de metrónomo. pos(t): tiempo de interpretación; inv(w): al revés.
   function warp(p, conFinal) {
@@ -131,8 +143,8 @@ export function playerPanel(view, o) {
         h('button', { class: paso ? 'on' : '', click: () => { paso = !paso; again(); } }, 'Paso a paso'),
         paso ? h('button', { class: bucle ? 'on' : '', click: () => { bucle = !bucle; draw(); } }, 'Repetir el compás') : null,
         h('button', { class: follow ? 'on' : '', click: () => { follow = !follow; pref('follow', follow ? 1 : 0).catch(oops); draw(); } }, 'Pasar página solo'),
-        // Calderones, «rit.» y cambios de tempo de la partitura; se pueden quitar para ensayar a tempo fijo.
-        score.hayExpr ? h('button', { class: expr ? 'on' : '', click: () => { expr = !expr; again(); } }, 'Calderones y rit.') : null),
+        // Matices, calderones, «rit.» y cambios de tempo de la partitura; se pueden quitar para ensayar siempre igual.
+        score.hayExpr ? h('button', { class: expr ? 'on' : '', click: () => { expr = !expr; again(); } }, 'Expresión') : null),
       score.fiable < 100 ? h('p', { class: 'warnline', text: 'Aviso: algunas partes de esta partitura no se han podido leer bien y pueden sonar raras.' }) : null));
   }
   function setVel(v) { vel = Math.max(0.3, Math.min(2, Math.round(v * 100) / 100)); again(); }
@@ -192,7 +204,7 @@ export function playerPanel(view, o) {
     queue = [];
     score.voces.forEach((v, i) => {
       if (!est[i].oir || !est[i].vol) return;
-      tramos.forEach((r) => v.notas.forEach((n) => { if (n[0] >= r[0] - 0.001 && n[0] < r[1] - 0.001) { const w = r.w.pos(n[0]); queue.push([r.off + w - r.w0, r.w.pos(Math.min(n[0] + n[1], r[1])) - w, n[2], est[i].vol, v.acomp]); } }));
+      tramos.forEach((r) => v.notas.forEach((n) => { if (n[0] >= r[0] - 0.001 && n[0] < r[1] - 0.001) { const w = r.w.pos(n[0]); queue.push([r.off + w - r.w0, r.w.pos(Math.min(n[0] + n[1], r[1])) - w, n[2], est[i].vol * (expr ? matiz(v, n[0]) : 1), v.acomp]); } }));
     });
     queue.sort((p, q) => p[0] - q[0]);
     qi = 0; t0 = ac.currentTime + 0.15; playing = true;
