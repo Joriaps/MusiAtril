@@ -1,6 +1,6 @@
 // Convierte lo que ve el lector óptico en la estructura de página del lector digital (music.js),
 // con los pentagramas «enderezados»: cada símbolo se mide respecto a las líneas de su pentagrama en su columna.
-import { binarize, staffMetrics, findStaves, removeStaffLines, findVerticals, findHeads, attachStems, countBeams, components, staffHeader2, keyByPattern, findSmall, groupSystems, groupSystems2, findAccidentals, findArcs } from './omr.js';
+import { binarize, staffMetrics, findStaves, removeStaffLines, findVerticals, findHeads, attachStems, countBeams, components, staffHeader2, keyByPattern, findSmall, groupSystems, groupSystems2, findAccidentals, findArcs, findTies, readTimeBottom } from './omr.js';
 
 const KEYPOS = { G: { s: [0, 3, -1, 2, 5, 1, 4], f: [4, 1, 5, 2, 6, 3, 7] }, F: { s: [2, 5, 1, 4, 7, 3, 6], f: [6, 3, 7, 4, 8, 5, 9] }, C: { s: [1, 4, 0, 3, 6, 2, 5], f: [5, 2, 6, 3, 7, 4, 8] } };
 const CLEFC = { G: 0x26, F: 0x3F, C: 0x42, G8: 0x56 };
@@ -29,7 +29,7 @@ export function analysePage(img) {
     const to = ts ? Math.min(h.dbg.ce + s.sp * 8, ts.x0 - s.sp * 0.2) : h.dbg.ce + s.sp * 8;
     const k = to - h.dbg.ce > s.sp * 0.6 ? keyByPattern(cl, s, h.clef, h.dbg.ce, to) : { key: 0, score: 0.3 };
     const end = ts ? ts.x1 + s.sp * 0.3 : k.key ? k.x0 + Math.abs(k.key) * k.d : h.dbg.ce;
-    return { clef: h.clef, key: k, end, time: !!ts };
+    return { clef: h.clef, key: k, end, time: !!ts, tsBox: ts, tsBot: ts ? readTimeBottom(bin, s, ts, met.line) : null };
   });
   // Alteraciones delante de las notas: se reconocen y se borran antes de buscar cabezas.
   const accs = findAccidentals(cl, cc, st, hdr.map((h) => h.end));
@@ -55,7 +55,8 @@ export function analysePage(img) {
     return n / tot > 0.75;
   };
   heads = heads.filter((h) => (h.step > -2 && h.step < 10) || ledger(h));
-  heads.forEach((h) => { h.beams = countBeams(cl, h, st[h.staff].sp); });
+  // Cabeza con plica arriba y abajo (dos voces en la misma nota): cada plica lleva sus barras.
+  heads.forEach((h) => { h.beams = countBeams(cl, h, st[h.staff].sp, bin, st[h.staff], met.line); if (h.up && h.dn) h.beamsDn = countBeams(cl, h, st[h.staff].sp, bin, st[h.staff], met.line, true); });
   const sm = findSmall(cl, cc, st, heads, verts), inMusic = (o) => o.x > hdr[o.staff].end + st[o.staff].sp * 0.2; // nada antes de clave, armadura y compás
   const dots = sm.dots.filter(inMusic), rests = sm.rests.filter(inMusic);
   const groups0 = groupSystems2(cl, st, verts, heads);
@@ -75,7 +76,8 @@ export function analysePage(img) {
       if (lp !== null && lq !== null && lg !== null && lg < Math.min(lp, lq) - sp * 0.3 && piano.indexOf(i) < 0) piano.push(i, i + 1);
     }
   });
-  const arcs = findArcs(cl, cc, st, heads).filter((a) => inMusic({ x: a.x1, staff: a.staff }));
+  let arcs = findArcs(cl, cc, st, heads).filter((a) => inMusic({ x: a.x1, staff: a.staff }));
+  arcs = arcs.concat(findTies(bin, st, heads, met, arcs));
   return { st, hdr, accs, verts, heads, dots, rests, groups0, piano, arcs };
 }
 export function buildPage(A, keyVote, flips, sysSize) {
@@ -99,6 +101,7 @@ export function buildPage(A, keyVote, flips, sysSize) {
     G(!hollow ? 0xCF : v ? 0xFA : 0x77, gx, vy(i, h.x, h.y), i, sp * 1.25);
     if (v && !stemOf.has(v)) stemOf.set(v, { i, beams: h.beams || 0, up: !!h.up });
     else if (v) stemOf.get(v).beams = Math.max(stemOf.get(v).beams, h.beams || 0);
+    if (h.up && h.dn && !stemOf.has(h.dn)) stemOf.set(h.dn, { i, beams: h.beamsDn || 0, up: false });
   });
   verts.forEach((v) => {
     const s = stemOf.get(v), iTop = s ? s.i : nearStaff(v.x, v.y0), iBot = s ? s.i : nearStaff(v.x, v.y1);

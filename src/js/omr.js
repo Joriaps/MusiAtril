@@ -100,11 +100,17 @@ export function removeStaffLines(bin, met, staves) {
   };
   // Tope: lo que mida más de 0,38 espacios no es línea (una barra de corchea mide unos 0,5 aunque vaya encima de una línea).
   let L = lim;
+  // En cada columna se borra solo el tramo de la propia línea (el más cercano a donde debe ir); una mota suelta al lado,
+  // separada por blanco (puntillo, trozo de ligadura o de corchete), no es línea y se queda.
   const erase = (x, y) => {
+    let best = null, bd = 1e9;
     for (let d = -T - 1; d <= T + 1; d++) {
       const r = runAt(x, Math.round(y + d));
-      if (r && r[1] - r[0] + 1 <= L) for (let t = r[0]; t <= r[1]; t++) b[t * w + x] = 0;
+      if (!r) continue;
+      const dist = Math.max(0, r[0] - y, y - r[1]);
+      if (dist < bd) { bd = dist; best = r; }
     }
+    if (best && best[1] - best[0] + 1 <= L) for (let t = best[0]; t <= best[1]; t++) b[t * w + x] = 0;
   };
   staves.forEach((s) => {
     L = Math.max(T + 1, Math.min(lim, Math.floor(s.sp * 0.38)));
@@ -247,9 +253,26 @@ export function attachStems(heads, verts, staves, cl) {
   // así se descartan las letras de la canción («o», «a»…), que quedan debajo.
   // Una plica tiene la nota en un extremo y la barra o el corchete en el otro: lo que aparezca en la punta
   // de una plica que ya tiene nota en su base no es una nota (es el extremo de la barra).
-  const base = new Set();
-  heads.forEach((h) => { if (h.up) base.add(h.up); });
-  heads.forEach((h) => { if (h.dn && base.has(h.dn)) h.fake = true; });
+  // Si en la base hay en realidad una barra de corchea (la esquina gruesa donde la barra toca la plica parece una
+  // cabeza: tinta horizontal mucho más larga que una cabeza) y arriba una cabeza de verdad, la falsa es la de la barra.
+  const hrun = (h) => {
+    if (!cl) return 0;
+    const sp = staves[h.staff].sp, { w, b } = cl; let best = 0;
+    for (let y = Math.round(h.y - sp * 0.2); y <= Math.round(h.y + sp * 0.2); y++) {
+      let a = Math.round(h.x), z = a; if (!b[y * w + a]) continue;
+      while (a > 0 && b[y * w + a - 1]) a--; while (z < w - 1 && b[y * w + z + 1]) z++;
+      best = Math.max(best, (z - a + 1) / sp);
+    }
+    return best;
+  };
+  const base = new Map();
+  heads.forEach((h) => { if (h.up) { if (!base.has(h.up)) base.set(h.up, []); base.get(h.up).push(h); } });
+  heads.forEach((h) => {
+    if (!h.dn || !base.has(h.dn)) return;
+    const others = base.get(h.dn);
+    if (hrun(h) < 2 && others.every((o) => hrun(o) > 2.2)) others.forEach((o) => { o.fake = true; });
+    else h.fake = true;
+  });
   const tips = [];
   heads.forEach((h) => { if (h.up) tips.push({ x: h.up.x, y: h.up.y0, sp: staves[h.staff].sp }); });
   heads.forEach((h) => { if (!h.up && !h.dn && tips.some((t) => Math.abs(t.x - h.x) < t.sp * 1.1 && Math.abs(t.y - h.y) < t.sp * 0.8)) h.fake = true; });
@@ -382,7 +405,8 @@ export function staffHeader2(cl, s, firstHead, prev, next, cc) {
     if (n <= few) { if (++gap > sp * 0.25 && x - cs > sp * 1.5) break; } else gap = 0;
     if (x - cs > sp * 3.6) break; // una clave no mide más de unos 3,5 espacios de ancho
   }
-  const ce = x, top = s.lineY(0, cs), bot = s.lineY(4, cs);
+  let ce = x;
+  const top = s.lineY(0, cs), bot = s.lineY(4, cs);
   const rowInk = (y) => { let n = 0; for (let xx = cs; xx <= ce; xx++) if (!bracket(xx) && inkAt(xx, y)) n++; return n > 1; };
   // Altura: tinta pegada al pentagrama (se toleran huecos de 2 px), sin textos sueltos de encima o debajo.
   // Dentro del pentagrama: primera y última fila con tinta (la clave de fa no llega abajo).
@@ -413,6 +437,18 @@ export function staffHeader2(cl, s, firstHead, prev, next, cc) {
   const eight = inBox > sp * sp * 0.25 && outBox < inBox * 0.3;
   // Si el 8 va pegado a la bola de la clave, la clave baja mucho más (una de sol normal llega a 1,1–1,8 espacios bajo el pentagrama).
   const clef = up > 0.7 ? ((cc ? eightCC : eight) || down > 2.3 ? 'G8' : 'G') : down < -0.45 ? 'F' : 'C';
+  // Los dos puntos de la clave de fa (a los lados de la línea del fa) son de la clave, no un sostenido de la armadura.
+  if (clef === 'F') {
+    const yA = top + sp * 0.5, yB = top + sp * 1.5;
+    let last = -1;
+    for (let xx = ce; xx < ce + sp * 1.3 && xx < X1; xx++) {
+      let inDot = 0, out = 0;
+      for (let y = Math.round(top - sp * 0.3); y <= Math.round(bot + sp * 0.3); y++) if (inkAt(xx, y)) { if (Math.abs(y - yA) < sp * 0.4 || Math.abs(y - yB) < sp * 0.4) inDot++; else out++; }
+      if (out > few) break;
+      if (inDot) last = xx;
+    }
+    if (last >= 0) ce = last + 1;
+  }
   // Armadura: trazos verticales de 1,2–3,3 espacios centrados en el pentagrama, entre la clave y la primera nota.
   const strokes = [];
   let inS = false, empty = 0;
@@ -473,9 +509,11 @@ export function keyByPattern(cl, s, clef, from, to) {
 
 // Barras de corchea y corchetes: junto al extremo de la plica, a un lado, se cuentan las franjas gruesas de tinta.
 // Una barra o un corchete mide unos 0,4–0,6 espacios de grueso; entre dos hay un hueco de 0,2–0,4.
-export function countBeams(cl, h, sp) {
-  const v = h.up || h.dn; if (!v) return 0;
-  const up = !!h.up, tip = up ? v.y0 : v.y1, { w, b } = cl;
+// Columnas a la derecha de la plica donde se busca el corchete fino (respaldo en la imagen con líneas).
+const FLAGCOLS = [0.35, 0.6, 0.85];
+export function countBeams(cl, h, sp, bin, s, T, down) {
+  const v = down ? h.dn : h.up || h.dn; if (!v) return 0;
+  const up = !down && !!h.up, tip = up ? v.y0 : v.y1, { w, b } = cl;
   // ¿Barra (la tinta sigue hacia otra plica) o corchete (se acaba enseguida)? Como en Audiveris, son cosas distintas.
   if (true) {
     const beamSide = (sg) => {
@@ -499,6 +537,21 @@ export function countBeams(cl, h, sp) {
         if (run >= Math.max(2, sp * 0.15)) n++;
         best = Math.max(best, n);
       }
+      // Corchete fino de pentagrama pequeño: al borrar las líneas se va casi entero. Se mira en la imagen con líneas,
+      // saltando las filas de las líneas (ni cortan ni suman el tramo).
+      if (!best && bin && s) {
+        // El corchete nace en la punta de la plica: se pide en al menos dos de tres columnas y empezando cerca de la punta
+        // (una ligadura de expresión o la nota vecina también cruzan alguna columna, pero no así).
+        const got = [];
+        for (const f of FLAGCOLS) {
+          const x = Math.round(v.x + sp * f), onL = (y) => { for (let i = 0; i < 5; i++) if (Math.abs(y - s.lineY(i, x)) <= T / 2 + 0.5) return true; return false; };
+          let n = 0, run = 0, first = -1;
+          if (x < w) for (let y = y0; up ? y <= y1 : y >= y1; y += stp) { if (onL(y)) continue; if (bin.b[y * w + x]) { if (first < 0) first = Math.abs(y - tip); run++; } else { if (run >= 2) n++; run = 0; } }
+          if (run >= 2) n++;
+          if (n && first <= sp * 1.5) got.push(Math.min(n, 2));
+        }
+        if (got.length >= Math.min(2, FLAGCOLS.length)) best = Math.min(...got);
+      }
       return Math.min(best, 4);
     }
   }
@@ -507,7 +560,8 @@ export function countBeams(cl, h, sp) {
   for (const dx of [-sp * 0.45, sp * 0.45, sp * 0.75]) {
     const x = Math.round(v.x + dx); if (x < 0 || x >= w) continue;
     let n = 0, run = 0, y = Math.round(tip + (up ? -sp * 0.2 : sp * 0.2));
-    const end = Math.round(tip + (up ? sp * 2.6 : -sp * 2.6)), step = up ? 1 : -1;
+    // Sin llegar a la cabeza (en plicas cortas, su borde parecía una segunda barra).
+    const reach = Math.min(sp * 2.6, Math.abs(h.y - tip) - sp * 0.6), end = Math.round(tip + (up ? reach : -reach)), step = up ? 1 : -1;
     for (; up ? y <= end : y >= end; y += step) {
       if (b[y * w + x]) run++;
       else { if (run >= sp * 0.28 && run <= sp * 1.0) n++; else if (run > sp * 1.0) n += Math.round(run / (sp * 0.7)); run = 0; }
@@ -701,4 +755,89 @@ export function findArcs(cl, cc, staves, heads) {
     out.push({ staff: si, x0: c.x0, x1: c.x1, y: cy, sag });
   });
   return out;
+}
+
+// Ligaduras pegadas a las líneas: al borrar el pentagrama desaparecen. Como un músico, se buscan entre dos cabezas
+// seguidas a la misma altura: en la imagen con líneas, una curva fina que va de una a otra por debajo o por encima.
+export function findTies(bin, staves, heads, met, arcs) {
+  const { w, h: H, b } = bin, out = [], T = met.line;
+  const onLine = (s, x, y) => { // líneas del pentagrama y adicionales
+    const y0 = s.lineY(0, x), y4 = s.lineY(4, x), e = T / 2 + 1;
+    for (let i = 0; i < 5; i++) if (Math.abs(y - s.lineY(i, x)) <= e) return true;
+    for (let k = 1; k <= 4; k++) if (Math.abs(y - (y0 - k * s.sp)) <= e || Math.abs(y - (y4 + k * s.sp)) <= e) return true;
+    return false;
+  };
+  const med = (a) => { const s = a.slice().sort((p, q) => p - q); return s[Math.floor(s.length / 2)]; };
+  heads.forEach((h1, k) => {
+    const s = staves[h1.staff], sp = s.sp;
+    let h2 = null;
+    for (let j = k + 1; j < heads.length; j++) { const o = heads[j]; if (o.staff !== h1.staff) break; if (o.step === h1.step && o.x > h1.x + sp) { h2 = o; break; } }
+    if (!h2 || h2.x - h1.x > sp * 12) return;
+    if (arcs.some((a) => a.staff === h1.staff && a.x0 > h1.x - sp && a.x0 < h1.x + sp * 2.5 && a.x1 > h2.x - sp * 2.5 && a.x1 < h2.x + sp)) return;
+    const xa = Math.round(h1.x + sp * 0.55), xz = Math.round(h2.x - sp * 0.55);
+    if (xz - xa < sp * 0.5) return;
+    for (const dir of [1, -1]) {
+      const prof = [];
+      for (let x = xa; x <= xz; x++) {
+        let row = null;
+        for (let d = Math.round(sp * 0.3); d <= Math.round(sp * 1.6); d++) {
+          const y = Math.round(h1.y + (h2.y - h1.y) * (x - xa) / Math.max(1, xz - xa) + dir * d);
+          if (y < 1 || y >= H - 1 || !b[y * w + x] || onLine(s, x, y)) continue;
+          let a = y, z = y; while (a > 0 && b[(a - 1) * w + x]) a--; while (z < H - 1 && b[(z + 1) * w + x]) z++;
+          row = { y, t: z - a + 1 }; break;
+        }
+        prof.push(row);
+      }
+      const got = prof.filter(Boolean);
+      if (got.length < prof.length * 0.7) continue;
+      if (got.filter((r) => r.t <= sp * 0.6).length < got.length * 0.8 || med(got.map((r) => r.t)) > sp * 0.35) continue; // fina (no cabezas, plicas ni barras de corchea)
+      let smooth = 0, pairs = 0;
+      for (let i = 1; i < prof.length; i++) if (prof[i] && prof[i - 1]) { pairs++; if (Math.abs(prof[i].y - prof[i - 1].y) <= Math.max(3, sp * 0.25)) smooth++; }
+      if (!pairs || smooth < pairs * 0.85) continue;
+      const n = prof.length, part = (f0, f1) => prof.slice(Math.floor(n * f0), Math.max(Math.floor(n * f0) + 1, Math.ceil(n * f1))).filter(Boolean).map((r) => r.y);
+      const ends = part(0, 0.2).concat(part(0.8, 1)), mid = part(0.35, 0.65);
+      if (!ends.length || !mid.length) continue;
+      const sag = med(mid) - med(ends);
+      // Se comba hacia fuera de las cabezas; los extremos suelen quedar tapados por la línea o la cabeza, así que basta
+      // con que no se doble hacia dentro y que en medio se aleje al menos medio espacio de la cabeza.
+      if (sag * dir < 0 || Math.abs(med(mid) - h1.y) < sp * 0.5) continue;
+      out.push({ staff: h1.staff, x0: xa, x1: xz, y: med(got.map((r) => r.y)), sag, tie: true });
+      break;
+    }
+  });
+  return out;
+}
+
+// Cifra de abajo del compás (4, 8 o 2): con ella y la duración del compás (que da el ritmo) sale la de arriba.
+// Como la ve un músico: el 8 tiene dos huecos cerrados; el 4, una barra ancha con el palo por debajo; el 2, la base ancha abajo.
+// Los huecos se buscan con las líneas puestas (una línea nunca abre un hueco); los anchos, quitando solo las líneas puras.
+export function readTimeBottom(bin, s, g, T) {
+  const sp = s.sp, { w, b } = bin;
+  const runOf = (x, y) => { let a = y, z = y; while (b[(a - 1) * w + x]) a--; while (b[(z + 1) * w + x]) z++; return [a, z]; };
+  const lineAt = (x, y) => { for (let i = 0; i < 5; i++) if (Math.abs(y - s.lineY(i, x)) <= T / 2 + 1) return true; return false; };
+  const ink = (x, y) => { if (!b[y * w + x]) return false; if (lineAt(x, y)) { const r = runOf(x, y); if (r[1] - r[0] + 1 <= T + 1) return false; } return true; };
+  const xa = Math.round(g.x0 - 1), xz = Math.round(g.x1 + 1), xm = (xa + xz) / 2;
+  const y0 = Math.round(s.lineY(2, xm) + T / 2 + 1), y1 = Math.round(s.lineY(4, xm) + sp * 0.2);
+  let X0 = 1e9, X1 = -1, Y0 = 1e9, Y1 = -1;
+  for (let y = y0; y <= y1; y++) for (let x = xa; x <= xz; x++) if (ink(x, y)) { X0 = Math.min(X0, x); X1 = Math.max(X1, x); Y0 = Math.min(Y0, y); Y1 = Math.max(Y1, y); }
+  if (X1 < 0) return null;
+  const W = X1 - X0 + 1, H = Y1 - Y0 + 1;
+  if (H < sp * 1.2 || W < H * 0.45) return null;
+  // Para los huecos, la caja se alarga hasta incluir las líneas de arriba y abajo (pueden cerrar un hueco del 8).
+  const E = T + 2, RH = H + 2 * E, raw = (x, y) => !!b[(Y0 - E + y) * w + X0 + x], at = (x, y) => ink(X0 + x, Y0 + y), lab = new Uint8Array(W * RH);
+  let holes = 0;
+  for (let yy = 0; yy < RH; yy++) for (let xx = 0; xx < W; xx++) {
+    if (lab[yy * W + xx] || raw(xx, yy)) continue;
+    const st = [[xx, yy]]; lab[yy * W + xx] = 1; let edge = false, n = 0;
+    while (st.length) { const [x, y] = st.pop(); n++; if (x === 0 || y === 0 || x === W - 1 || y === RH - 1) edge = true;
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const nx = x + dx, ny = y + dy; if (nx < 0 || ny < 0 || nx >= W || ny >= RH || lab[ny * W + nx] || raw(nx, ny)) continue; lab[ny * W + nx] = 1; st.push([nx, ny]); } }
+    if (!edge && n >= Math.max(3, sp * sp * 0.03)) holes++;
+  }
+  if (holes >= 2) return 8;
+  const run = (y) => { let r = 0, c = 0; for (let x = 0; x < W; x++) { if (at(x, y)) { r++; c = Math.max(c, r); } else r = 0; } return c / W; };
+  // Primera fila ancha desde arriba (en el 4, la barra; en el 2, la base) y, debajo, ¿un palo estrecho? (el pie del 4 puede ser ancho)
+  let yb = -1; for (let y = Math.floor(H * 0.4); y < H && yb < 0; y++) if (run(y) >= 0.75) yb = y;
+  if (yb < 0) return null;
+  let narrow = 0; for (let y = yb + 1; y <= Math.min(H - 1, yb + H * 0.4); y++) { const r = run(y); if (r > 0 && r <= 0.7) narrow++; }
+  return narrow >= H * 0.12 ? 4 : 2;
 }

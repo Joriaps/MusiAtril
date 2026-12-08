@@ -152,7 +152,16 @@ export function scoreFromAnalyses(As) {
   const OK = [1.5, 2, 3, 4, 4.5, 5, 6];
   Object.keys(cnt).forEach((q) => { if (OK.indexOf(+q) < 0) delete cnt[q]; });
   const bar = +top(cnt, (a, b) => cnt[b] - cnt[a]) || 4;
-  const meter = bar === 1.5 ? [3, 8] : bar % 1 ? [Math.round(bar * 2), 8] : [bar, 4], full = meter[0] * 4 / meter[1];
+  let meter = bar === 1.5 ? [3, 8] : bar % 1 ? [Math.round(bar * 2), 8] : [bar, 4];
+  // La cifra de abajo, leída en la primera página que tenga compás escrito (mayoría de sus pentagramas):
+  // con la duración que da el ritmo sale la de arriba (3 negras con un 8 abajo = 6/8).
+  const first = As.find((A) => (A.hdr || []).some((h) => h.tsBot));
+  if (first) {
+    const bv = {}; first.hdr.forEach((h) => { if (h.tsBot) bv[h.tsBot] = (bv[h.tsBot] || 0) + 1; });
+    const bot = +top(bv, (a, b) => bv[b] - bv[a]), t = bar * bot / 4;
+    if (bot && Math.abs(t - Math.round(t)) < 0.01 && [2, 3, 4, 5, 6, 7, 9, 12].indexOf(Math.round(t)) >= 0) meter = [Math.round(t), bot];
+  }
+  const full = meter[0] * 4 / meter[1];
   const flips = new Set();
   for (let it = 0; it < 2; it++) {
     const r = analyseAll(pages(), { beats: meter[0], beatType: meter[1] });
