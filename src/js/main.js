@@ -12,6 +12,8 @@ const root = document.getElementById('app');
 // --- Sin zoom, sin rebote ---
 ['gesturestart', 'gesturechange', 'gestureend'].forEach((n) => document.addEventListener(n, (e) => e.preventDefault()));
 document.addEventListener('touchmove', (e) => {
+  // Dos dedos nunca amplían la app (dentro de una lista, iOS ampliaba la pantalla entera y los botones quedaban fuera).
+  if ((e.touches && e.touches.length > 1) || (e.scale !== undefined && e.scale !== 1)) { e.preventDefault(); return; }
   let el = e.target;
   if (el && /^(INPUT|TEXTAREA)$/.test(el.tagName)) return;
   while (el && el !== document.body) {
@@ -30,6 +32,19 @@ document.addEventListener('touchstart', (e) => {
   if (el.scrollTop <= 0) el.scrollTop = 1;
   else if (el.scrollTop >= max) el.scrollTop = max - 1;
 }, { passive: true });
+
+// Si aun así la pantalla queda ampliada (Safari deja ampliar por accesibilidad), se devuelve a su tamaño.
+const vpMeta = document.querySelector('meta[name=viewport]');
+function unzoom() {
+  const vv = window.visualViewport, scale = vv ? vv.scale : (document.documentElement.clientWidth || 1) / (window.innerWidth || 1);
+  if (!vpMeta || !(scale > 1.02)) return;
+  const c = vpMeta.getAttribute('content');
+  vpMeta.setAttribute('content', 'width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=0');
+  setTimeout(() => { vpMeta.setAttribute('content', c); window.scrollTo(0, 0); }, 300);
+}
+document.addEventListener('touchend', () => setTimeout(unzoom, 350), { passive: true });
+window.addEventListener('resize', () => setTimeout(unzoom, 100));
+if (window.visualViewport) window.visualViewport.addEventListener('resize', () => setTimeout(unzoom, 100));
 
 watchOffline();
 start(root);

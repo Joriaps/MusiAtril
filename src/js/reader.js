@@ -14,14 +14,17 @@ import { toast, oops, modalOpen, elegir, acciones } from './ui.js';
 export function openReader(root, o) {
   const scope = o.group || '', many = (o.concert || o.group) && o.list.length > 1;
   let index = o.index || 0, docId = o.list[index], pdf = null, page = 1, token = 0, dead = false, busy = false;
-  let shown = null, next = null, prev = null, offset = 0, annot = false, panel = null, layers = [], crop = false, wantEnd = false, navTimer = 0;
+  let shown = null, cache = {}, building = {}, offset = 0, annot = false, panel = null, layers = [], crop = false, wantEnd = false, navTimer = 0;
   // Zoom con dos dedos: escala y desplazamiento de la página mostrada. Se vuelve a 1 al cambiar de página.
-  let zoom = 1, panX = 0, panY = 0, pinch = null, barTimer = 0;
+  let zoom = 1, panX = 0, panY = 0, pinch = null, barTimer = 0, dir = 1;
   let tool = Object.assign({ t: 'pen', pen: 0, mark: 0, pw: 1, mw: 1, tw: 1, ew: 1 }, lib.prefs.pen || {});
 
   const stage = h('div', { class: 'stage' }), msg = h('div', { class: 'msg' }), info = h('span', { class: 'grow' });
   const bar = h('div', { class: 'bar' }), bottom = h('div', { class: 'abar hidden' }), count = h('div', { class: 'count' });
-  const view = h('div', { class: 'viewer' + (lib.prefs.night ? ' night' : '') }, stage, msg, count, bar, bottom);
+  // Barra de abajo para deslizar por las páginas: sale con la de arriba (toque en el centro).
+  const fill = h('i', { class: 'sfill' }), knob = h('b', { class: 'sknob' }), track = h('div', { class: 'strack' }, fill, knob);
+  const scrub = h('div', { class: 'scrub hidden' }, track), bubble = h('div', { class: 'sbub hidden' }, h('div', { class: 'sthumb' }), h('span', null));
+  const view = h('div', { class: 'viewer' + (lib.prefs.night ? ' night' : '') }, stage, msg, bar, scrub, count, bottom, bubble);
   clear(root).appendChild(view);
 
   const doc = () => lib.docs[docId];
@@ -87,6 +90,8 @@ export function openReader(root, o) {
     const g = scope && lib.groups[scope];
     info.textContent = (g ? g.name + ' · ' : '') + (many ? (index + 1) + ' de ' + o.list.length + ' · ' : '') + t + (n ? ' · ' + n : '');
     count.textContent = n;
+    scrub.classList.toggle('hidden', !pdf || pdf.pages < 2);
+    if (!drag) setKnob(page);
   }
   function night() {
     pref('night', lib.prefs.night ? 0 : 1).catch(oops);
@@ -150,40 +155,73 @@ export function openReader(root, o) {
   }
   function filter(slot, adj) { slot.canvas.style.webkitFilter = slot.canvas.style.filter = cssFilter(adj); }
 
+  // Páginas dibujadas (o dibujándose) alrededor de la actual: la siguiente y, en la web (iPad con más memoria),
+  // una más y la anterior. Una página que se está dibujando no se tira al pedirla: se espera a que acabe.
+  function windowKeys() {
+    if (!pdf) return [];
+    return [page].concat(around()).map(specKey);
+  }
+  // Las que se preparan, en orden. Hacia atrás (se está repasando), primero la anterior.
+  function around() {
+    // En el iPad antiguo (versión local) solo una más, por memoria; en la web, tres.
+    const k = step(), l = dir < 0 ? [page - k] : [page + k];
+    if (__WEB__) { if (dir < 0) l.push(page + k, page - 2 * k); else l.push(page + 2 * k, page - k); }
+    return l.filter((n) => n >= 1 && n <= pdf.pages);
+  }
+  function dropCache() { Object.keys(cache).forEach((key) => dropSpread(cache[key])); cache = {}; building = {}; }
+  function trim() { const w = windowKeys(); Object.keys(cache).forEach((key) => { if (w.indexOf(key) < 0) { dropSpread(cache[key]); delete cache[key]; } }); }
+  function prepare(n) {
+    const key = specKey(n), cur = pdf;
+    if (cache[key]) return Promise.resolve(cache[key]);
+    if (building[key]) return building[key];
+    const wanted = () => !dead && pdf === cur && windowKeys().indexOf(key) >= 0;
+    const p = build(n, wanted).then((sp) => {
+      if (building[key] === p) delete building[key];
+      if (!sp) return null;
+      if (!wanted()) { dropSpread(sp); return null; }
+      if (cache[key] && cache[key] !== sp) dropSpread(cache[key]);
+      cache[key] = sp;
+      return sp;
+    }, (e) => { if (building[key] === p) delete building[key]; throw e; });
+    building[key] = p;
+    return p;
+  }
+
   function show(refresh) {
     if (!pdf || dead) return;
-    const t = ++token, wanted = () => t === token && !dead;
+    const t = ++token;
     page = Math.max(1, Math.min(pdf.pages, page));
     label();
     save();
     msg.textContent = '';
-    // La siguiente (y en la web también la anterior) ya están dibujadas: el cambio es inmediato.
+    if (refresh) dropCache();
     const k = specKey(page);
-    if (!refresh && next && next.key === k) { const n = next; next = null; place(n); ahead(t); return; }
-    if (!refresh && prev && prev.key === k) { const n = prev; prev = null; place(n); ahead(t); return; }
-    dropSpread(next); next = null;
-    dropSpread(prev); prev = null;
-    const wait = setTimeout(() => { if (wanted()) msg.textContent = 'Cargando…'; }, 250);
-    build(page, wanted).then((s) => {
+    if (cache[k]) { const n = cache[k]; delete cache[k]; place(n); ahead(); return; }
+    trim();
+    const wait = setTimeout(() => { if (t === token && !dead) msg.textContent = 'Cargando…'; }, 250);
+    prepare(page).then((sp) => {
       clearTimeout(wait);
-      if (!s) return;
+      if (t !== token || dead) return;
       msg.textContent = '';
-      place(s);
-      ahead(t);
+      if (!sp) return;
+      if (cache[k] === sp) delete cache[k];
+      place(sp);
+      ahead();
     }, (e) => {
       clearTimeout(wait);
-      if (!wanted()) return;
+      if (t !== token || dead) return;
       dropSpread(shown); shown = null; layers = [];
       msg.textContent = 'No se puede mostrar esta página: ' + (e && e.message || e);
     });
   }
-  function place(s) {
+  function place(sp) {
     const old = shown;
-    shown = s;
-    stage.appendChild(s.el);
-    if (old && old !== s) keep(old);
-    layers = s.slots.map((slot) => { const l = new NoteLayer(slot, docId, currentTool, refreshUndo, oops, scope); return l; });
-    if (annot) s.slots.forEach((x) => redraw(x, x.notes));
+    shown = sp;
+    stage.appendChild(sp.el);
+    if (old && old !== sp) keep(old);
+    trim();
+    layers = sp.slots.map((slot) => { const l = new NoteLayer(slot, docId, currentTool, refreshUndo, oops, scope); return l; });
+    if (annot) sp.slots.forEach((x) => redraw(x, x.notes));
     const room = overflow();
     if (wantEnd) { offset = room; wantEnd = false; }
     offset = Math.max(0, Math.min(room, offset));
@@ -192,43 +230,88 @@ export function openReader(root, o) {
     refreshUndo();
     if (panel) panel.refresh();
   }
-  // La página que se deja no se tira si es la de al lado: volver a ella es inmediato.
+  // La página que se deja no se tira si es de las de alrededor: volver a ella es inmediato.
   function keep(old) {
     if (old.el.parentNode) old.el.parentNode.removeChild(old.el);
-    if (old.key === specKey(page + step())) { if (next !== old) dropSpread(next); next = old; return; }
-    if (__WEB__ && old.key === specKey(page - step())) { if (prev !== old) dropSpread(prev); prev = old; return; }
+    if (old.key !== shown.key && !cache[old.key] && windowKeys().indexOf(old.key) >= 0) { cache[old.key] = old; return; }
     dropSpread(old);
   }
   function overflow() { return shown && lib.prefs.fit === 'width' && shown.slots[0] ? Math.max(0, shown.slots[0].geo.cssH - size()[1]) : 0; }
   function scroll() {
     if (!shown) return;
-    const room = overflow(), s = size(), hh = shown.slots[0] ? shown.slots[0].geo.cssH : 0;
-    const top = room ? 0 : Math.max(0, Math.floor((s[1] - hh) / 2));
+    const room = overflow(), sz = size(), hh = shown.slots[0] ? shown.slots[0].geo.cssH : 0;
+    const top = room ? 0 : Math.max(0, Math.floor((sz[1] - hh) / 2));
     shown.el.style.top = top + 'px';
     if (zoom <= 1.02) { zoom = 1; panX = panY = 0; } else {
       // Con zoom, la página no puede despegarse de los bordes; si cabe en alto, se centra.
       const base = top - offset, ch = zoom * hh;
-      panX = Math.min(0, Math.max(s[0] - zoom * s[0], panX));
-      panY = ch >= s[1] ? Math.min(-base, Math.max(s[1] - ch - base, panY)) : (s[1] - ch) / 2 - base;
+      panX = Math.min(0, Math.max(sz[0] - zoom * sz[0], panX));
+      panY = ch >= sz[1] ? Math.min(-base, Math.max(sz[1] - ch - base, panY)) : (sz[1] - ch) / 2 - base;
     }
     shown.el.style.webkitTransform = shown.el.style.transform = 'translate3d(' + Math.round(panX) + 'px,' + Math.round(panY - offset) + 'px,0)' + (zoom > 1 ? ' scale(' + zoom + ')' : '');
   }
-  function ahead(t) {
-    if (crop) return;
-    const want = () => t === token && !dead, n = page + step(), b = page - step();
-    let p = Promise.resolve();
-    if (n <= pdf.pages && !(next && next.key === specKey(n))) {
-      p = p.then(() => { dropSpread(next); next = null; return build(n, want).then((s) => { if (s) next = s; }, () => null); });
-    }
-    // En la web (iPad con más memoria) también se prepara la anterior.
-    if (__WEB__ && b >= 1) {
-      p.then(() => {
-        if (!want() || (prev && prev.key === specKey(b))) return null;
-        dropSpread(prev); prev = null;
-        return build(b, want).then((s) => { if (s) prev = s; }, () => null);
-      });
-    }
+  // Se preparan en orden: la siguiente primero.
+  function ahead() {
+    if (crop || !pdf) return;
+    around().forEach((n) => { prepare(n).catch(() => null); });
   }
+
+  // --- barra de abajo: deslizar el dedo enseña la página (número y miniatura); al soltar, se va a ella.
+  let drag = null, thumbT = 0, thumbs = {};
+  function setKnob(n) { const f = pdf && pdf.pages > 1 ? (n - 1) / (pdf.pages - 1) : 0; knob.style.left = fill.style.width = (f * 100) + '%'; }
+  function pageAtX(x) {
+    const r = track.getBoundingClientRect(), f = Math.max(0, Math.min(1, (x - r.left) / (r.width || 1)));
+    return Math.max(1, Math.min(pdf.pages, 1 + Math.round(f * (pdf.pages - 1))));
+  }
+  function dropThumbs() { Object.keys(thumbs).forEach((k) => freeCanvas(thumbs[k])); thumbs = {}; }
+  function thumb(n) {
+    if (!drag || drag.n !== n || !pdf) return;
+    const box = bubble.firstChild;
+    if (thumbs[n]) { clear(box).appendChild(thumbs[n]); return; }
+    const d = doc(), adj = adjust(d, n), cur = pdf;
+    cur.render(n, { w: 150, h: 200, fit: 'page', adj, max: 120000 }, () => !dead && pdf === cur && !!drag && drag.n === n).then((r) => {
+      if (!r) return;
+      r.canvas.style.webkitFilter = r.canvas.style.filter = cssFilter(adj);
+      if (pdf !== cur) { freeCanvas(r.canvas); return; }
+      thumbs[n] = r.canvas;
+      if (drag && drag.n === n) clear(box).appendChild(r.canvas);
+    }, () => null);
+  }
+  function scrubTo(x) {
+    const n = pageAtX(x);
+    setKnob(n);
+    const r = track.getBoundingClientRect(), vw = view.clientWidth || window.innerWidth;
+    bubble.style.left = Math.max(100, Math.min(vw - 100, r.left + (r.width * (pdf.pages > 1 ? (n - 1) / (pdf.pages - 1) : 0)))) + 'px';
+    if (drag.n === n) return;
+    drag.n = n;
+    bubble.lastChild.textContent = 'Página ' + n + ' de ' + pdf.pages;
+    clear(bubble.firstChild);
+    if (thumbs[n]) bubble.firstChild.appendChild(thumbs[n]);
+    clearTimeout(thumbT);
+    thumbT = setTimeout(() => thumb(n), 250);
+  }
+  function startDrag(id, x) {
+    if (!pdf || pdf.pages < 2) return;
+    clearTimeout(barTimer);
+    drag = { id, n: 0 };
+    bubble.classList.remove('hidden');
+    scrubTo(x);
+  }
+  function endDrag(cancel) {
+    if (!drag) return;
+    const n = drag.n;
+    drag = null;
+    clearTimeout(thumbT);
+    bubble.classList.add('hidden');
+    if (!cancel && n && n !== page) { page = n; offset = 0; show(); } else setKnob(page);
+    hideBarLater(4000);
+  }
+  scrub.addEventListener('touchstart', (e) => { e.preventDefault(); e.stopPropagation(); if (!drag) { const t = e.changedTouches[0]; startDrag(t.identifier, t.clientX); } }, { passive: false });
+  scrub.addEventListener('touchmove', (e) => { e.preventDefault(); e.stopPropagation(); const t = drag && find(e.changedTouches, drag.id); if (t) scrubTo(t.clientX); }, { passive: false });
+  scrub.addEventListener('touchend', (e) => { e.preventDefault(); e.stopPropagation(); if (drag && find(e.changedTouches, drag.id)) endDrag(); }, { passive: false });
+  scrub.addEventListener('touchcancel', () => endDrag(true));
+  scrub.addEventListener('mousedown', (e) => { if (e.button === 0) { e.preventDefault(); startDrag('m', e.clientX); } });
+
   // iOS 10 reinicia la app al volver a ella: se guarda la posición en cada cambio.
   let saved = '';
   function save() {
@@ -255,6 +338,7 @@ export function openReader(root, o) {
       return;
     }
     hideBar();
+    dir = d < 0 ? -1 : 1;
     page = Math.max(1, p);
     if (d < 0 && lib.prefs.fit === 'width') { wantEnd = true; offset = 0; } else offset = 0;
     show();
@@ -267,7 +351,7 @@ export function openReader(root, o) {
 
   function load(at) {
     busy = true; token++;
-    dropSpread(next); next = null; dropSpread(prev); prev = null; layers = [];
+    dropCache(); dropThumbs(); endDrag(true); layers = [];
     const old = pdf, mine = docId;
     pdf = null;
     msg.textContent = 'Abriendo…';
@@ -369,6 +453,7 @@ export function openReader(root, o) {
     if (panel) { closePanel(); return; }
     if (!shown) return;
     if (annot) toggleAnnot();
+    view.classList.add('haspanel');
     panel = adjustPanel(view, {
       doc, page: () => page, slot: () => (shown ? shown.slots[0] : null), night: () => lib.prefs.night,
       save: (adj) => change('docs', docId, { adj }),
@@ -383,6 +468,7 @@ export function openReader(root, o) {
     if (panel) closePanel();
     if (!pdf) return;
     if (annot) toggleAnnot();
+    view.classList.add('haspanel');
     panel = playerPanel(view, {
       pdf: () => pdf, doc,
       // Pasar página mientras suena: solo si la página que toca no está ya a la vista.
@@ -394,6 +480,7 @@ export function openReader(root, o) {
     if (!panel) return;
     const p = panel;
     panel = null;
+    view.classList.remove('haspanel');
     p.destroy();
     if (crop) { crop = false; show(true); }
     bar.classList.remove('hidden');
@@ -501,7 +588,7 @@ export function openReader(root, o) {
   }, { passive: false });
   stage.addEventListener('touchcancel', (e) => { if (pinch && !e.touches.length) pinch = null; if (g && find(e.changedTouches, g.id)) abort(); });
   stage.addEventListener('mousedown', (e) => { if (e.button === 0 && Date.now() - lastTouch > 800) { down(e, 'm', true); e.preventDefault(); } });
-  const mm = (e) => { if (g && g.id === 'm') moveTo(e); }, mu = (e) => { if (g && g.id === 'm') up(e); };
+  const mm = (e) => { if (g && g.id === 'm') moveTo(e); if (drag && drag.id === 'm') scrubTo(e.clientX); }, mu = (e) => { if (g && g.id === 'm') up(e); if (drag && drag.id === 'm') endDrag(); };
   document.addEventListener('mousemove', mm);
   document.addEventListener('mouseup', mu);
 
@@ -528,13 +615,13 @@ export function openReader(root, o) {
     if (dead) return;
     closePanel();
     dead = true; token++;
-    clearTimeout(timer); clearTimeout(barTimer);
+    clearTimeout(timer); clearTimeout(barTimer); clearTimeout(thumbT);
     document.removeEventListener('keydown', onKey);
     document.removeEventListener('mousemove', mm);
     document.removeEventListener('mouseup', mu);
     window.removeEventListener('resize', onResize);
-    dropSpread(shown); dropSpread(next); dropSpread(prev);
-    shown = next = prev = null;
+    dropSpread(shown); dropCache(); dropThumbs();
+    shown = null;
     db.del('meta', 'session').catch(() => null);
     if (pdf) pdf.close();
     o.onExit();
