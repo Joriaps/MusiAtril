@@ -68,8 +68,10 @@ async function run(DOCS, port, full) {
 
     // Pasar página deprisa: cada GAP ms (0,8 s) un toque a la derecha; se mide cuánto tarda en verse cada una.
     await sleep(1500);
+    // WAIT=ms: tiempo leyendo la primera página (mientras, la web va preparando la obra); TURNS = páginas a pasar.
+    if (process.env.WAIT) { await sleep(+process.env.WAIT); out.cached = await page.evaluate(() => new Promise((ok) => { const r = indexedDB.open('atril-paginas'); r.onsuccess = () => { const db = r.result; if (!db.objectStoreNames.contains('p')) { ok(0); return; } const q = db.transaction('obras').objectStore('obras').openCursor(); let b = 0; q.onsuccess = () => { const c = q.result; if (c) { b += c.value.bytes; c.continue(); } else { const n = db.transaction('p').objectStore('p').count(); n.onsuccess = () => ok(n.result + ' (' + (b / 1048576).toFixed(1) + ' MB)'); } }; q.onerror = () => ok(-1); }; r.onerror = () => ok(-1); })); console.log('   páginas ya preparadas tras ' + process.env.WAIT + ' ms:', out.cached); }
     await page.evaluate(() => { const b = document.querySelector('.bar'); b.classList.add('hidden'); });
-    const times = [], n = Math.min(6, pages - 1);
+    const times = [], n = Math.min(+process.env.TURNS || 6, pages - 1);
     for (let i = 0; i < n; i++) {
       const want = (await shownPage()) + 1, t0 = Date.now();
       await page.touchscreen.tap(900, 700);

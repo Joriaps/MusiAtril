@@ -1,5 +1,6 @@
 // Biblioteca en memoria (fichas pequeñas) + guardado. Los PDFs nunca pasan por aquí enteros.
 import * as db from './db.js';
+import * as pagecache from './pagecache.js';
 
 export const lib = { docs: {}, folders: {}, concerts: {}, groups: {}, prefs: {} };
 // hints: veces que el lector ha enseñado dónde tocar (se deja de enseñar a la tercera).
@@ -68,6 +69,7 @@ export function removeDocs(ids) {
       if (g.items.some((i) => set[i])) s.groups.put(Object.assign({}, g, { items: g.items.filter((i) => !set[i]) }), g.id);
     });
   }).then(() => {
+    ids.forEach((id) => { const d = lib.docs[id]; if (d && d.blob && !list('docs').some((o) => o.id !== id && o.blob === d.blob)) pagecache.dropDoc(d.blob); });
     ids.forEach((id) => { delete lib.docs[id]; });
     list('concerts').forEach((c) => { c.items = c.items.filter((i) => !set[i]); });
     list('groups').forEach((g) => { g.items = g.items.filter((i) => !set[i]); });

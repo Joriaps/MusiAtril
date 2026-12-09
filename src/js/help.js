@@ -25,6 +25,7 @@ export function helpTab(body, toLibrary) {
     'Toca en la parte derecha de la página para pasar a la siguiente, y en la parte izquierda para volver a la anterior.',
     'Toca en el centro para ver los botones de arriba. Se esconden solos al cabo de unos segundos. Con un pedal también se pasa página.',
     'Con los botones a la vista, abajo sale una barra: desliza el dedo por ella y verás qué página es; al soltar, va a esa página.',
+    __WEB__ ? 'Las partituras escaneadas muy grandes tardan un poco en cada página la primera vez. Mientras lees, Atril va preparando las siguientes y las guarda: las páginas ya vistas o preparadas salen al momento.' : null,
     'Para ampliar, separa dos dedos sobre la partitura. Con la página ampliada, arrastra un dedo para moverte por ella. Al pasar página vuelve a su tamaño.');
   sec('Volver a la lista',
     'Toca en el centro de la página y pulsa «Volver», arriba a la izquierda.');

@@ -19,8 +19,8 @@ if (r.status !== 0) console.log(r.stdout, r.stderr);
 // APIs posteriores a Safari 10 en nuestro código.
 const API = ['fetch\\(', 'AbortController', 'ResizeObserver', 'IntersectionObserver', 'PointerEvent', 'pointerdown', 'structuredClone', 'replaceChildren', '\\.flat\\(', '\\.flatMap\\(', 'Object\\.fromEntries', 'matchAll', 'replaceAll', '\\.at\\(', 'queueMicrotask', 'allSettled', 'Promise\\.any', 'createImageBitmap', 'OffscreenCanvas', 'toBlob\\(', 'BigInt', 'WeakRef', 'TextEncoder', 'TextDecoder', 'serviceWorker', 'navigator\\.storage', 'getAnimations', 'scrollTo\\(\\{', '\\.append\\(', '\\.prepend\\(', '\\.before\\(', '\\.after\\(', '\\.replaceWith\\(', 'trimStart', 'trimEnd', 'formatToParts', 'indexedDB\\.databases', 'crypto\\.subtle', 'DOMMatrix', 'getTransform', 'new DOMParser', 'requestIdleCallback', '\\.arrayBuffer\\(', 'URLSearchParams', 'regeneratorRuntime'];
 for (const f of ['app.js', 'polyfills.js']) {
-  // La versión web registra el service worker; el resto sigue valiendo para Safari 10.
-  const c = read(f), hit = API.filter((a) => !(WEB && f === 'app.js' && a === 'serviceWorker') && new RegExp(a).test(c));
+  // La versión web (iOS 13+) registra el service worker y guarda páginas dibujadas (toBlob); el resto sigue valiendo para Safari 10.
+  const c = read(f), hit = API.filter((a) => !(WEB && f === 'app.js' && (a === 'serviceWorker' || a === 'toBlob\\(')) && new RegExp(a).test(c));
   check(!hit.length, f + ': sin APIs posteriores a Safari 10' + (hit.length ? ' → ' + hit.join(', ') : ''));
 }
 const DANGER = [/innerHTML/, /outerHTML/, /insertAdjacentHTML/, /document\.write/, /\beval\(/, /\bFunction\(/, /https?:[/][/](?!www\.w3\.org)/];

@@ -1,7 +1,8 @@
 // Lector: página visible + siguiente, toques, pedal, anotaciones, ajustes y modo concierto.
 import { h, clear, freeCanvas } from './util.js';
 import { openStored } from './engine.js';
-import { adjust, cssFilter } from './geometry.js';
+import { adjust, cssFilter, geometry } from './geometry.js';
+import * as pagecache from './pagecache.js';
 import { lib, pref, setPage, change } from './lib.js';
 import * as db from './db.js';
 import { loadNotes, redraw, NoteLayer, COLORS, MARKS, PEN, MARK, TEXT, ERASE, penTouch } from './notes.js';
@@ -137,7 +138,8 @@ export function openReader(root, o) {
         if (!go || !wanted()) return false;
         const adj = adjust(d, num);
         if (crop) { adj.x = 0; adj.y = 0; adj.w = 1; adj.h = 1; }
-        return cur.render(num, { w: s[0] / k, h: s[1], fit, adj, max: 3300000 / k }, wanted).then((r) => {
+        const spec = { w: s[0] / k, h: s[1], fit, adj, max: 3300000 / k };
+        return drawn(cur, num, spec, !crop && pagecache.enabled ? pagecache.key(d.blob, num, spec) : null, wanted).then((r) => {
           if (!r) return false;
           const slot = { n: num, canvas: r.canvas, geo: r.geo, adj, over: null, notes: [] };
           slot.el = h('div', { class: 'page' }, r.canvas);
@@ -152,6 +154,46 @@ export function openReader(root, o) {
     });
     const fail = (e) => { dropSpread(out); throw e; };
     return p.then((go) => { if (!go || !wanted()) { dropSpread(out); return null; } return out; }, fail);
+  }
+  // Página dibujada: la guardada si la hay (web); si no, PDF.js, y se guarda para la próxima vez.
+  function drawn(cur, num, spec, ck, wanted) {
+    const fresh = () => cur.render(num, spec, wanted).then((r) => { if (r && ck) pagecache.save(ck, r.canvas, r.geo.W, r.geo.H); return r; });
+    if (!ck) return fresh();
+    return pagecache.load(ck).then((rec) => {
+      if (wanted && !wanted()) return null;
+      if (!rec) return fresh();
+      return pagecache.toCanvas(rec).then((c) => {
+        const geo = geometry(rec.W, rec.H, spec.adj, spec.w, spec.h, spec.fit);
+        c.style.width = geo.cssW + 'px'; c.style.height = geo.cssH + 'px';
+        return { canvas: c, geo };
+      }, fresh);
+    });
+  }
+  // Mientras se lee, la obra entera se va preparando (solo web), empezando por las páginas que vienen.
+  // Cede el paso en cuanto se pide una página.
+  let fillT = 0;
+  function fillLater(ms) { clearTimeout(fillT); if (pagecache.enabled && !dead) fillT = setTimeout(fillCache, ms || 1500); }
+  function fillCache() {
+    if (dead || !pdf) return;
+    if (crop || panel || Object.keys(building).length) { fillLater(); return; }
+    const cur = pdf, d = doc(), sz = size(), k = step(), fit = lib.prefs.fit === 'width' ? 'width' : 'page', order = [];
+    for (let i = page + 1; i <= pdf.pages; i++) order.push(i);
+    for (let i = 1; i < page; i++) order.push(i);
+    const spec = (num) => ({ w: sz[0] / k, h: sz[1], fit, adj: adjust(d, num), max: 3300000 / k });
+    const busyNow = () => dead || pdf !== cur || !!panel || Object.keys(building).length > 0;
+    const next = (j) => {
+      if (j >= order.length || dead || pdf !== cur) return null;
+      const num = order[j], sp = spec(num), ck = pagecache.key(d.blob, num, sp);
+      return pagecache.has(ck).then((done) => {
+        if (done) return next(j + 1);
+        if (busyNow()) { fillLater(); return null; }
+        return cur.render(num, sp, () => !busyNow()).then((r) => {
+          if (!r) return null;
+          return pagecache.save(ck, r.canvas, r.geo.W, r.geo.H).then(() => freeCanvas(r.canvas));
+        }, () => null).then(() => fillLater(300));
+      });
+    };
+    next(0);
   }
   function filter(slot, adj) { slot.canvas.style.webkitFilter = slot.canvas.style.filter = cssFilter(adj); }
 
@@ -254,6 +296,7 @@ export function openReader(root, o) {
   function ahead() {
     if (crop || !pdf) return;
     around().forEach((n) => { prepare(n).catch(() => null); });
+    fillLater();
   }
 
   // --- barra de abajo: deslizar el dedo enseña la página (número y miniatura); al soltar, se va a ella.
@@ -268,7 +311,23 @@ export function openReader(root, o) {
     if (!drag || drag.n !== n || !pdf) return;
     const box = bubble.firstChild;
     if (thumbs[n]) { clear(box).appendChild(thumbs[n]); return; }
-    const d = doc(), adj = adjust(d, n), cur = pdf;
+    const d = doc(), adj = adjust(d, n), cur = pdf, sz = size(), k = step();
+    const main = { w: sz[0] / k, h: sz[1], fit: lib.prefs.fit === 'width' ? 'width' : 'page', adj, max: 3300000 / k };
+    const quick = pagecache.enabled ? pagecache.load(pagecache.key(d.blob, n, main)).then((rec) => rec && pagecache.toCanvas(rec)).catch(() => null) : Promise.resolve(null);
+    quick.then((big) => {
+      if (!big) return thumbPdf(n, d, adj, cur);
+      const f = Math.min(150 / big.width, 200 / big.height), c = document.createElement('canvas');
+      c.width = Math.max(1, Math.round(big.width * f)); c.height = Math.max(1, Math.round(big.height * f));
+      c.getContext('2d', { alpha: false }).drawImage(big, 0, 0, c.width, c.height);
+      freeCanvas(big);
+      c.style.webkitFilter = c.style.filter = cssFilter(adj);
+      if (pdf !== cur) { freeCanvas(c); return; }
+      thumbs[n] = c;
+      if (drag && drag.n === n) clear(bubble.firstChild).appendChild(c);
+    });
+  }
+  function thumbPdf(n, d, adj, cur) {
+    const box = bubble.firstChild;
     cur.render(n, { w: 150, h: 200, fit: 'page', adj, max: 120000 }, () => !dead && pdf === cur && !!drag && drag.n === n).then((r) => {
       if (!r) return;
       r.canvas.style.webkitFilter = r.canvas.style.filter = cssFilter(adj);
@@ -351,7 +410,7 @@ export function openReader(root, o) {
 
   function load(at) {
     busy = true; token++;
-    dropCache(); dropThumbs(); endDrag(true); layers = [];
+    dropCache(); dropThumbs(); endDrag(true); clearTimeout(fillT); layers = [];
     const old = pdf, mine = docId;
     pdf = null;
     msg.textContent = 'Abriendo…';
@@ -364,6 +423,7 @@ export function openReader(root, o) {
     }).then((p) => {
       if (dead) { p.close(); return; }
       pdf = p; busy = false; offset = 0;
+      pagecache.touch(d.blob);
       page = at === -1 ? p.pages : Math.max(1, Math.min(p.pages, at || d.page || 1));
       show();
       if (!bar.classList.contains('hidden')) hideBarLater();
@@ -615,7 +675,7 @@ export function openReader(root, o) {
     if (dead) return;
     closePanel();
     dead = true; token++;
-    clearTimeout(timer); clearTimeout(barTimer); clearTimeout(thumbT);
+    clearTimeout(timer); clearTimeout(barTimer); clearTimeout(thumbT); clearTimeout(fillT);
     document.removeEventListener('keydown', onKey);
     document.removeEventListener('mousemove', mm);
     document.removeEventListener('mouseup', mu);
