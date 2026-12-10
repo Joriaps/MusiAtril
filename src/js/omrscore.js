@@ -1,7 +1,7 @@
 // Partituras escaneadas: saca la imagen de cada página, la analiza (omrpage.js) y pasa el resultado por el mismo
 // análisis musical que las digitales (music.js). Sin async/await: tiene que funcionar en iOS 10.
 import { analysePage, buildPage } from './omrpage.js';
-import { analyseAll, summarize } from './music.js';
+import { analyseAll, summarize, partAt } from './music.js';
 
 // Imagen en gris de una página: la imagen escaneada más grande que lleva dentro (a su resolución original);
 // si no hay ninguna y estamos en un navegador, se dibuja la página en un lienzo.
@@ -178,7 +178,7 @@ export function scoreFromAnalyses(As) {
 }
 
 // Partitura escaneada entera (pdf.js). onStep(i, n) para ir diciendo por qué página va.
-export function readScanned(pdf, OPS, onStep) {
+export function readScanned(pdf, OPS, onStep, onPart) {
   const As = [];
   let p = Promise.resolve();
   for (let i = 1; i <= pdf.numPages; i++) {
@@ -188,6 +188,8 @@ export function readScanned(pdf, OPS, onStep) {
         return new Promise((ok) => setTimeout(ok, 0)).then(() => {
           As.push(analysePage(img || BLANK)); // sin imagen: página vacía (así los números de página cuadran)
           try { pg.cleanup(); } catch (e) { /* nada */ }
+          // Obras largas: se puede empezar a escuchar con lo leído (cada vez más páginas).
+          if (onPart && partAt(As.length, pdf.numPages)) { const part = scoreFromAnalyses(As).s; if (part.voces && part.voces.length) onPart(part, As.length, pdf.numPages); }
         });
       }));
   }

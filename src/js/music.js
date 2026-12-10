@@ -137,7 +137,8 @@ function buildPage(pg, tc, g) {
     const mid = join(left.filter((t) => t.x < st.x0 - 2 && t.y < st.bot && t.y > nx.top));
     if (mid) { if (st.label.indexOf(mid) < 0) st.label = (st.label + ' ' + mid).trim(); if (nx.label.indexOf(mid) < 0) nx.label = (nx.label + ' ' + mid).trim(); }
   }));
-  return { staves, systems, glyphs, V, beams, arcs, texts, hl };
+  const v = pg.view || [0, 0, 1, 1];
+  return { staves, systems, glyphs, V, beams, arcs, texts, hl, box: { x0: v[0], top: v[3], w: (v[2] - v[0]) || 1, h: (v[3] - v[1]) || 1 } };
 }
 
 // Algunas partituras ocultan los pentagramas que callan: el sistema puede tener menos pentagramas.
@@ -557,7 +558,7 @@ export function analyseAll(pages, opts = {}) {
 }
 
 // Versión del lector: si cambia, se vuelven a leer las partituras guardadas.
-export const VERSION = 9;
+export const VERSION = 10;
 
 // Nombres de las voces a partir del nombre de cada pentagrama (S., A., Veu 1, Piano…).
 const ABBR = [[/^(s|sop|soprano|soprani|tiples?)\.?$/i, 'Soprano'], [/^(a|c|alt|alto|contralt|contralto)\.?$/i, 'Contralto'], [/^(t|ten|tenor|tenore)\.?$/i, 'Tenor'], [/^(b|bs|bajo|baix|bass|basso|bar)\.?$/i, 'Bajo'], [/^(p|pno|piano)\.?$/i, 'Piano']];
@@ -591,15 +592,26 @@ function names(pages, ids, voices) {
 }
 
 // Lee un PDF entero (página a página, para no gastar memoria) y devuelve lo que necesita el reproductor.
-export function readScore(pdf, OPS, onStep) {
+// onPart(s): lo leído hasta ahora, para empezar a sonar sin esperar al final (obras largas). Si en las primeras páginas
+// no hay ni pentagramas ni notas de programa de música, es una escaneada: se para enseguida (sin voces).
+export function partAt(i, n) { return i < n && (i === 2 || i === 6 || (i >= 12 && (i & (i - 1)) === 0) || (i > 16 && i % 32 === 0)); }
+export function readScore(pdf, OPS, onStep, onPart) {
   Object.keys(macFonts).forEach((k) => { delete macFonts[k]; }); // la codificación se decide en cada PDF
-  const pages = [];
-  let p = Promise.resolve();
-  for (let i = 1; i <= pdf.numPages; i++) {
-    p = p.then(() => { if (onStep) onStep(i, pdf.numPages); return pdf.getPage(i); })
-      .then((pg) => readPage(pg, OPS).then((P) => { pages.push(P); try { pg.cleanup(); } catch (e) { /* nada */ } }));
+  const pages = [], n = pdf.numPages, PROBE = 4;
+  let p = Promise.resolve(true);
+  for (let i = 1; i <= n; i++) {
+    p = p.then((go) => {
+      if (!go) return false;
+      if (onStep) onStep(i, n);
+      return pdf.getPage(i).then((pg) => readPage(pg, OPS).then((P) => {
+        pages.push(P); try { pg.cleanup(); } catch (e) { /* nada */ }
+        if (i === Math.min(PROBE, n) && n > PROBE && !pages.some((q) => q.staves.length && q.glyphs.length)) return false;
+        if (onPart && partAt(i, n)) { const part = summarize(pages); if (part.voces.length) onPart(part, i, n); }
+        return true;
+      }));
+    });
   }
-  return p.then(() => summarize(pages));
+  return p.then((go) => (go ? summarize(pages) : { version: VERSION, voces: [] }));
 }
 
 export function summarize(pages, opts) {
@@ -609,11 +621,26 @@ export function summarize(pages, opts) {
   const full = r.beats * 4 / r.beatType, ks = Object.keys(r.barSum);
   const ok = ks.filter((k) => Math.abs(r.barSum[k] - full) < 0.01 || (r.pickup && k.endsWith('|' + r.first + ':0') && Math.abs(r.barSum[k] - r.pickup) < 0.01)).length;
   const nm = names(pages, ids, r.voices), tempo = tempoOf(pages.filter((P) => P.systems.length)[0] || pages[0], r.beats, r.beatType);
-  const voces = ids.map((id, i) => ({ nombre: nm[i], acomp: /p$/.test(id), notas: r.voices[id].filter((n) => !n.rest).map((n) => [Math.round(n.t * 10000) / 10000, Math.round(n.dur * 10000) / 10000, n.midi, n.pg + 1]), matices: (r.dyn || {})[id] })).filter((v) => v.notas.length);
+  // Dónde está cada nota en su página (de 0 a 1, desde arriba a la izquierda) y en qué sistema: para marcar por dónde
+  // va sonando y para elegir el compás tocando la partitura.
+  const sistemas = [], sysIdx = {}, r3 = (x) => Math.round(x * 1000) / 1000;
+  const sysOf = (pg, si) => {
+    const k = pg + '|' + si;
+    if (sysIdx[k] === undefined) {
+      const P = pages[pg], b = P && P.box, sy = P && P.systems[si];
+      if (!b || !sy || !sy.length) return -1;
+      const top = Math.max(...sy.map((q) => q.top)), bot = Math.min(...sy.map((q) => q.bot)), sp = sy[0].sp || 0;
+      sysIdx[k] = sistemas.length;
+      sistemas.push([pg + 1, r3((b.top - top - sp * 2) / b.h), r3((b.top - bot + sp * 2) / b.h), r3((Math.min(...sy.map((q) => q.x0)) - b.x0) / b.w), r3((Math.max(...sy.map((q) => q.x1)) - b.x0) / b.w)]);
+    }
+    return sysIdx[k];
+  };
+  const where = (n) => { const P = pages[n.pg], b = P && P.box; return b && n.x !== undefined ? [r3((n.x - b.x0) / b.w), r3((b.top - n.y) / b.h), sysOf(n.pg, n.sys)] : []; };
+  const voces = ids.map((id, i) => ({ nombre: nm[i], acomp: /p$/.test(id), notas: r.voices[id].filter((n) => !n.rest).map((n) => [Math.round(n.t * 10000) / 10000, Math.round(n.dur * 10000) / 10000, n.midi, n.pg + 1].concat(where(n))), matices: (r.dyn || {})[id] })).filter((v) => v.notas.length);
   if (!voces.length) return empty;
   // Dónde empieza cada compás (sirve aunque cambie el compás o haya anacrusa): según la voz con más compases.
   const longest = ids.filter((id) => !/p$/.test(id)).map((id) => ks.filter((k) => k.indexOf(id + '|') === 0)).sort((a, b) => b.length - a.length)[0] || [];
   const barras = [];
   longest.reduce((t, k) => { barras.push(Math.round(t * 10000) / 10000); return t + r.barSum[k]; }, 0);
-  return { version: VERSION, barras, primerCompas: r.pickup ? 0 : 1, compas: [r.beats, r.beatType], anacrusa: r.pickup, repes: r.repeats, casillas: r.voltas, calderones: r.fermatas, rit: r.rits, metronomos: r.tempos, saltos: r.saltos, tempo, bpm: tempo.bpm, fiable: ks.length ? Math.round(ok / ks.length * 100) : 0, voces };
+  return { version: VERSION, barras, primerCompas: r.pickup ? 0 : 1, compas: [r.beats, r.beatType], anacrusa: r.pickup, repes: r.repeats, casillas: r.voltas, calderones: r.fermatas, rit: r.rits, metronomos: r.tempos, saltos: r.saltos, tempo, bpm: tempo.bpm, sistemas, fiable: ks.length ? Math.round(ok / ks.length * 100) : 0, voces };
 }

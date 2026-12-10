@@ -1,5 +1,6 @@
 // Reproductor: lee las notas del PDF (en el iPad, con music.js) y las hace sonar por voces.
-// Elegir voces, velocidad, empezar en un compás, paso a paso y pasar página solo.
+// Elegir voces, velocidad, empezar en un compás (escrito o tocando la partitura), paso a paso, pasar página solo
+// y ver en la partitura por dónde va. Las obras largas empiezan a sonar mientras se lee el resto.
 import { h, clear } from './util.js';
 import * as db from './db.js';
 import { lib, pref } from './lib.js';
@@ -7,54 +8,89 @@ import { readScore, VERSION } from './music.js';
 import { readScanned } from './omrscore.js';
 import { toast, oops, pedir } from './ui.js';
 
-// o: {pdf(), doc(), page(), goPage(n), close()}
+const SONIDOS = [['piano', 'Piano'], ['suave', 'Suave'], ['organo', 'Órgano']];
+
+// o: {pdf(), doc(), goPage(n), marks(m), pick(fn), resized(alto), close()}
 export function playerPanel(view, o) {
   const box = h('div', { class: 'panel player scroll' });
   view.appendChild(box);
   let dead = false, score = null, est = [], vel = 1, desde = 1, paso = false, bucle = false, expr = true;
   let ac = null, master = null, timer = 0, nodes = [], queue = [], qi = 0, t0 = 0, tramos = [], playing = false, writtenNow = 0, follow = lib.prefs.follow !== 0;
+  // Lectura por partes: leyendo = {i, n} mientras falta; nuevo = lo último leído aún sin usar; esperando = se acabó lo leído.
+  let leyendo = null, nuevo = null, esperando = false, abierto = true, eligiendo = false;
   const key = 'musica/' + o.doc().id;
 
   // --- leer (o recuperar lo ya leído)
   function load() {
     const d = o.doc();
     clear(box).appendChild(h('p', { class: 'pmsg', text: 'Leyendo las notas de la partitura…' }));
+    resized();
     db.get('meta', key).then((c) => {
       if (c && c.version === VERSION && c.hash === d.hash && c.score) return c.score;
       const msg = box.firstChild;
       const pdf = o.pdf().pdf, OPS = window.pdfjsLib.OPS;
-      return readScore(pdf, OPS, (i, n) => { if (!dead) msg.textContent = 'Leyendo las notas… página ' + i + ' de ' + n; })
-        // Si no hay notas «de programa de música», se intenta leer como partitura escaneada (imagen).
-        .then((s) => (s.voces && s.voces.length) || dead ? s : readScanned(pdf, OPS, (i, n) => { if (!dead) msg.textContent = 'Partitura escaneada: mirando la página ' + i + ' de ' + n + '…'; }))
+      const say = (t) => { if (!dead && !score && msg) msg.textContent = t; };
+      return readScore(pdf, OPS, (i, n) => say('Leyendo las notas… página ' + i + ' de ' + n), part)
+        // Si no hay notas «de programa de música», se lee como partitura escaneada (imagen).
+        .then((s) => (s.voces && s.voces.length) || dead ? s : readScanned(pdf, OPS, (i, n) => { say('Partitura escaneada: mirando la página ' + i + ' de ' + n + '…'); if (leyendo) { leyendo = { i, n }; status(); } }, part))
         .then((s) => db.put('meta', key, { version: VERSION, hash: d.hash, score: s }).catch(() => null).then(() => s));
-    }).then((s) => { if (!dead) { score = s; ready(); } }, (e) => { if (!dead) { fail(e); } });
+    }).then((s) => { if (!dead) { leyendo = null; use(s, true); } }, (e) => { if (!dead) { if (score) { leyendo = null; status(); toast('No se ha podido leer el resto: ' + (e && e.message || e)); } else fail(e); } });
+  }
+  // Lo leído hasta ahora: si aún no suena nada, ya se puede escuchar; si suena, se usa al llegar al final de lo leído.
+  function part(s, i, n) { if (dead) return; leyendo = { i, n }; use(s, false); }
+  function use(s, final) {
+    if (!score) { score = s; ready(); return; }
+    nuevo = s;
+    if (!playing) apply(); else status();
+    if (final && esperando) apply();
+  }
+  function apply() {
+    if (!nuevo) return;
+    const viejas = score.voces.map((v, i) => [v.nombre, est[i]]), sonaba = esperando;
+    score = nuevo; nuevo = null;
+    if (!score.voces || !score.voces.length) return;
+    prepare(score);
+    est = score.voces.map((v) => { const e = viejas.find((x) => x[0] === v.nombre); return e ? e[1] : { oir: true, vol: v.acomp ? 0.45 : 0.85 }; });
+    if (sonaba) { esperando = false; play(); } else if (!playing) { draw(); showStart(); }
   }
   function fail(e) {
     clear(box).appendChild(h('div', null, h('p', { class: 'pmsg', text: 'No se han podido leer las notas: ' + (e && e.message || e) }),
       h('div', { class: 'prow' }, h('button', { class: 'main', click: o.close }, 'Cerrar'))));
+    resized();
   }
 
+  function prepare(sc) {
+    sc.porCompas = sc.compas[0] * 4 / sc.compas[1];
+    sc.ana = sc.anacrusa || 0;
+    sc.fin = Math.max.apply(null, sc.voces.map((v) => { const n = v.notas[v.notas.length - 1]; return n[0] + n[1]; }));
+    // Compases: con la lista del lector (cambios de compás incluidos); si no la hay, por el compás inicial.
+    sc.uno = sc.primerCompas === 0 || sc.ana ? 0 : 1;
+    if (!sc.barras || sc.barras.length < 2) { sc.barras = []; for (let t = 0, n = 0; t < sc.fin - 0.001 && n < 5000; n++) { sc.barras.push(t); t = n === 0 && sc.ana ? sc.ana : t + sc.porCompas; } }
+    sc.compases = sc.uno + sc.barras.length - 1;
+    sc.plan = plan(sc);
+    sc.warp = warp(sc, false); sc.warpF = warp(sc, true); sc.llano = warp({ fin: sc.fin, bpm: sc.bpm }, false);
+    sc.hayExpr = !!((sc.calderones || []).length || (sc.rit || []).length || (sc.metronomos || []).length || sc.voces.some((v) => v.matices && v.matices.length));
+    // Notas con su sitio en la página, en orden: para la marca de por dónde va y para elegir compás tocando.
+    sc.pts = [];
+    sc.voces.forEach((v, vi) => v.notas.forEach((n) => { if (n.length > 6 && n[6] >= 0) sc.pts.push([n[0], n[0] + n[1], n[4], n[5], n[3], n[6], vi]); }));
+    sc.pts.sort((a, b) => a[0] - b[0]);
+    sc.maxDur = sc.voces.reduce((m, v) => v.notas.reduce((x, n) => Math.max(x, n[1]), m), 1);
+    desde = Math.max(sc.uno, Math.min(sc.compases, desde));
+  }
   function ready() {
     if (!score.voces || !score.voces.length) {
       clear(box).appendChild(h('div', null,
         h('p', { class: 'pmsg', text: 'Esta partitura no se puede escuchar todavía.' }),
         h('p', { text: 'Funciona mejor con partituras hechas con un programa de música (MuseScore, Finale, Sibelius…). En esta no se han encontrado pentagramas con notas que se puedan leer.' }),
         h('div', { class: 'prow' }, h('button', { class: 'main', click: o.close }, 'Cerrar'))));
+      resized();
       return;
     }
-    score.porCompas = score.compas[0] * 4 / score.compas[1];
-    score.ana = score.anacrusa || 0;
-    score.fin = Math.max.apply(null, score.voces.map((v) => { const n = v.notas[v.notas.length - 1]; return n[0] + n[1]; }));
-    // Compases: con la lista del lector (cambios de compás incluidos); si no la hay, por el compás inicial.
-    score.uno = score.primerCompas === 0 || score.ana ? 0 : 1;
-    if (!score.barras || score.barras.length < 2) { score.barras = []; for (let t = 0, n = 0; t < score.fin - 0.001 && n < 5000; n++) { score.barras.push(t); t = n === 0 && score.ana ? score.ana : t + score.porCompas; } }
-    score.compases = score.uno + score.barras.length - 1;
-    score.plan = plan(score);
-    score.warp = warp(score, false); score.warpF = warp(score, true); score.llano = warp({ fin: score.fin, bpm: score.bpm }, false);
-    score.hayExpr = !!((score.calderones || []).length || (score.rit || []).length || (score.metronomos || []).length || score.voces.some((v) => v.matices && v.matices.length));
+    prepare(score);
     est = score.voces.map((v) => ({ oir: true, vol: v.acomp ? 0.45 : 0.85 }));
     desde = score.uno;
     draw();
+    showStart();
   }
 
   // Compases como en la partitura: con anacrusa, esta es el compás 0.
@@ -109,13 +145,66 @@ export function playerPanel(view, o) {
     return { pos, inv };
   }
 
+  // --- marcas en la partitura
+  // Primera nota en o después del tiempo t (búsqueda binaria en las notas ordenadas).
+  function firstAt(t) { const P = score.pts; let lo = 0, hi = P.length; while (lo < hi) { const m = (lo + hi) >> 1; if (P[m][0] < t - 0.001) lo = m + 1; else hi = m; } return lo; }
+  // Por dónde va: línea que avanza entre una nota y la siguiente del mismo sistema, y las notas que suenan.
+  function showNow(t) {
+    const P = score.pts;
+    if (!P.length) return;
+    let i = firstAt(t + 0.002) - 1;
+    if (i < 0) i = 0;
+    const a = P[i], sy = score.sistemas[a[5]];
+    if (!sy) return;
+    let b = null;
+    for (let j = i + 1; j < P.length && j < i + 400; j++) if (P[j][0] > a[0] + 0.001) { b = P[j]; break; }
+    let x = a[2];
+    if (b && b[5] === a[5] && b[0] > a[0]) x = a[2] + (b[2] - a[2]) * Math.max(0, Math.min(1, (t - a[0]) / (b[0] - a[0])));
+    const dots = [];
+    for (let j = i; j >= 0 && P[j][0] > t - score.maxDur - 0.01 && dots.length < 40; j--) { const n = P[j]; if (n[0] <= t + 0.002 && n[1] > t && est[n[6]] && est[n[6]].oir) dots.push([n[2], n[3], n[4]]); }
+    o.marks({ line: { pg: sy[0], x, y0: sy[1], y1: sy[2] }, dots });
+  }
+  // Parado: dónde empezará (línea azul en la primera nota del compás elegido).
+  function showStart() {
+    if (!score || !score.pts || !score.pts.length) { o.marks(null); return; }
+    const n = score.pts[Math.min(score.pts.length - 1, firstAt(inicioCompas(desde)))], sy = score.sistemas[n[5]];
+    o.marks(sy ? { start: true, line: { pg: sy[0], x: n[2] - 0.006, y0: sy[1], y1: sy[2] } } : null);
+    // Si el compás está en otra página, se va a ella.
+    if (sy) o.goPage(sy[0]);
+  }
+  // Elegir compás tocando la partitura: la nota más cercana del sistema tocado.
+  function pickBar() {
+    if (!score.pts.length) { askDesde(); return; }
+    eligiendo = !eligiendo;
+    o.pick(eligiendo ? (pg, x, y) => {
+      eligiendo = false;
+      const ss = score.sistemas.map((s, i) => [s, i]).filter((q) => q[0][0] === pg);
+      if (!ss.length) { toast('En esta página no se han leído notas.'); draw(); return; }
+      const s = ss.sort((p, q) => Math.abs((p[0][1] + p[0][2]) / 2 - y) - Math.abs((q[0][1] + q[0][2]) / 2 - y))[0][1];
+      const here = score.pts.filter((n) => n[5] === s);
+      // La nota más cercana por la izquierda (el compás que empieza antes del dedo); si no, la primera del sistema.
+      const left = here.filter((n) => n[2] <= x + 0.01);
+      const n = left.length ? left.reduce((m, q) => (q[2] > m[2] ? q : m)) : here[0];
+      setDesde(compasDe(n[0]));
+    } : null);
+    draw();
+  }
+
   // --- pantalla
   let posEl = null, playBtn = null;
+  function status() { const s = box.querySelector('.pread'); if (s) s.textContent = readTxt(); }
+  const readTxt = () => (leyendo ? 'Leyendo el resto de la partitura: página ' + leyendo.i + ' de ' + leyendo.n + (nuevo ? ' (ya hay más listo)' : '') + '. Ya puedes escucharla.' : '');
   function draw() {
     const t = score.tempo || {};
     const tempoTxt = t.origen === 'metrónomo' ? 'según la partitura' : t.origen === 'palabra' ? '«' + t.texto.slice(0, 30) + '»' : 'la partitura no lo indica';
-    posEl = h('b', { class: 'ppos', text: 'Compás ' + desde });
-    playBtn = h('button', { class: 'main', click: () => (playing ? stop(true) : play()) }, playing ? '❚❚ Pausa' : '▶ Tocar');
+    posEl = h('b', { class: 'ppos', text: esperando ? 'Esperando…' : 'Compás ' + (playing ? Math.max(score.uno, compasDe(writtenNow)) : desde) });
+    playBtn = h('button', { class: 'main', click: () => (playing || esperando ? stop(true) : play()) }, playing || esperando ? '❚❚ Pausa' : '▶ Tocar');
+    const top = h('div', { class: 'prow' }, playBtn, h('button', { click: () => { stop(); desde = score.uno; draw(); showStart(); } }, '■ Parar'), posEl,
+      h('span', { class: 'grow' }),
+      !abierto ? h('button', { click: () => { abierto = true; draw(); } }, 'Opciones ▴') : playing ? h('button', { click: () => { abierto = false; draw(); } }, 'Menos ▾') : null,
+      h('button', { click: o.close }, 'Cerrar'));
+    const read = leyendo ? h('p', { class: 'pnota pread', text: readTxt() }) : null;
+    if (!abierto) { clear(box).appendChild(h('div', null, top, read)); resized(); return; }
     const voces = h('div', { class: 'prow voces' });
     score.voces.forEach((v, i) => {
       voces.appendChild(h('span', { class: 'pv' },
@@ -123,9 +212,10 @@ export function playerPanel(view, o) {
         h('button', { class: 'flat', click: () => { est.forEach((e, j) => { e.oir = j === i; }); again(); } }, 'Solo')));
     });
     voces.appendChild(h('button', { click: () => { est.forEach((e) => { e.oir = true; }); again(); } }, 'Todas'));
+    const son = lib.prefs.sonido || 'piano', sonI = Math.max(0, SONIDOS.findIndex((x) => x[0] === son));
     clear(box).appendChild(h('div', null,
-      h('div', { class: 'prow' }, playBtn, h('button', { click: () => { stop(); desde = score.uno; draw(); } }, '■ Parar'), posEl,
-        h('span', { class: 'grow' }), h('button', { click: o.close }, 'Cerrar')),
+      top,
+      read,
       voces,
       score.escaneada ? h('p', { class: 'pnota', text: 'Leída de una imagen escaneada: puede haber notas equivocadas (cuadran ' + score.fiable + ' % de los compases).' }) : null,
       h('div', { class: 'prow' },
@@ -134,31 +224,43 @@ export function playerPanel(view, o) {
         h('button', { class: 'flat', click: askBpm }, bpm() + ' negras/min'),
         h('button', { 'aria-label': 'Más deprisa', click: () => setVel(vel + 0.05) }, '+'),
         h('small', { text: Math.round(vel * 100) + ' % · ' + tempoTxt }),
-        vel !== 1 ? h('button', { class: 'flat', click: () => setVel(1) }, 'Tempo original') : null),
+        vel !== 1 ? h('button', { class: 'flat', click: () => setVel(1) }, 'Tempo original') : null,
+        h('button', { 'aria-label': 'Cambiar el sonido', click: () => { pref('sonido', SONIDOS[(sonI + 1) % SONIDOS.length][0]).catch(oops); again(); } }, 'Sonido: ' + SONIDOS[sonI][1])),
       h('div', { class: 'prow' },
         h('span', { text: 'Empezar en el compás' }),
         h('button', { 'aria-label': 'Compás anterior', click: () => setDesde(desde - 1) }, '−'),
-        h('b', { class: 'pnum', text: String(desde) }),
+        h('button', { class: 'flat pnum', 'aria-label': 'Escribir el compás', click: askDesde }, String(desde)),
         h('button', { 'aria-label': 'Compás siguiente', click: () => setDesde(desde + 1) }, '+'),
+        score.pts && score.pts.length ? h('button', { class: eligiendo ? 'on' : '', click: pickBar }, eligiendo ? 'Toca un compás en la partitura…' : '☝ Elegir en la partitura') : null,
         h('button', { class: paso ? 'on' : '', click: () => { paso = !paso; again(); } }, 'Paso a paso'),
         paso ? h('button', { class: bucle ? 'on' : '', click: () => { bucle = !bucle; draw(); } }, 'Repetir el compás') : null,
         h('button', { class: follow ? 'on' : '', click: () => { follow = !follow; pref('follow', follow ? 1 : 0).catch(oops); draw(); } }, 'Pasar página solo'),
         // Matices, calderones, «rit.» y cambios de tempo de la partitura; se pueden quitar para ensayar siempre igual.
         score.hayExpr ? h('button', { class: expr ? 'on' : '', click: () => { expr = !expr; again(); } }, 'Expresión') : null),
       score.fiable < 100 ? h('p', { class: 'warnline', text: 'Aviso: algunas partes de esta partitura no se han podido leer bien y pueden sonar raras.' }) : null));
+    resized();
   }
+  // El lector deja la página entera a la vista encima del panel.
+  function resized() { if (!dead) o.resized(box.offsetHeight); }
   function setVel(v) { vel = Math.max(0.3, Math.min(2, Math.round(v * 100) / 100)); again(); }
-  function setDesde(n) { desde = Math.max(score.uno, Math.min(score.compases, n)); stop(); draw(); }
+  function setDesde(n) { desde = Math.max(score.uno, Math.min(score.compases, n)); stop(); draw(); showStart(); }
   function askBpm() {
     pedir('Velocidad', [{ k: 'b', label: 'Negras por minuto', value: String(bpm()), type: 'number' }], 'Poner').then((r) => {
       const b = r && Number(r.b);
       if (b >= 20 && b <= 300) setVel(b / score.bpm);
     }).catch(oops);
   }
+  function askDesde() {
+    pedir('Empezar en el compás', [{ k: 'c', label: 'Compás (' + score.uno + ' a ' + score.compases + ')', value: String(desde), type: 'number' }], 'Empezar aquí').then((r) => {
+      const c = r && parseInt(r.c, 10);
+      if (c >= score.uno) setDesde(c);
+    }).catch(oops);
+  }
   // Si se cambia algo mientras suena, se sigue sonando desde el compás actual.
   function again() { if (playing) { desde = compasDe(writtenNow); play(); } else draw(); }
 
   // --- sonido
+  let waves = {};
   function audio() {
     if (!ac) {
       const AC = window.AudioContext || window.webkitAudioContext;
@@ -167,20 +269,49 @@ export function playerPanel(view, o) {
     }
     if (ac.resume && ac.state !== 'running') ac.resume();
   }
+  // Timbres hechos con armónicos (sin muestras de sonido): piano (golpe y se apaga), suave (como una voz) y el de antes.
+  function wave(k) {
+    if (waves[k] !== undefined) return waves[k];
+    const A = k === 'piano' ? [0, 1, 0.5, 0.32, 0.2, 0.13, 0.08, 0.05, 0.03, 0.02] : [0, 1, 0.22, 0.07, 0.03];
+    try { const re = new Float32Array(A.length), im = new Float32Array(A); waves[k] = ac.createPeriodicWave(re, im); } catch (e) { waves[k] = null; }
+    return waves[k];
+  }
   const seg = (q) => q * 60 / (score.bpm * vel);
-  function sound(at, dur, midi, vol, piano) {
+  function sound(at, dur, midi, vol, acomp) {
     if (midi < 0) { clap(at, vol); return; }
-    const os = ac.createOscillator(), g = ac.createGain();
-    os.type = 'triangle';
-    os.frequency.value = 440 * Math.pow(2, (midi - 69) / 12);
-    const fin = at + (piano ? Math.min(dur, 2.5) : Math.max(0.08, dur - 0.03));
+    const kind = lib.prefs.sonido || 'piano', os = ac.createOscillator(), g = ac.createGain(), f0 = 440 * Math.pow(2, (midi - 69) / 12);
+    os.frequency.value = f0;
     g.gain.setValueAtTime(0, at);
-    if (piano) { g.gain.linearRampToValueAtTime(0.32 * vol, at + 0.008); g.gain.setTargetAtTime(0, at + 0.01, 0.45); }
-    else { g.gain.linearRampToValueAtTime(0.28 * vol, at + 0.03); g.gain.setTargetAtTime(0.2 * vol, at + 0.05, 0.2); }
-    g.gain.setTargetAtTime(0, fin, 0.04);
-    os.connect(g); g.connect(master);
-    os.start(at); os.stop(fin + 0.3);
-    nodes.push({ n: os, end: fin + 0.3 });
+    let end;
+    if (kind === 'organo') {
+      os.type = 'triangle';
+      end = at + (acomp ? Math.min(dur, 2.5) : Math.max(0.08, dur - 0.03));
+      if (acomp) { g.gain.linearRampToValueAtTime(0.32 * vol, at + 0.008); g.gain.setTargetAtTime(0, at + 0.01, 0.45); }
+      else { g.gain.linearRampToValueAtTime(0.28 * vol, at + 0.03); g.gain.setTargetAtTime(0.2 * vol, at + 0.05, 0.2); }
+      g.gain.setTargetAtTime(0, end, 0.04);
+      os.connect(g);
+    } else {
+      const w = wave(kind);
+      if (w) os.setPeriodicWave(w); else os.type = kind === 'piano' ? 'triangle' : 'sine';
+      // Filtro que se va cerrando: el golpe brilla y luego suena más redondo, como una cuerda.
+      const fl = ac.createBiquadFilter();
+      fl.type = 'lowpass';
+      end = at + Math.max(0.1, dur - 0.02);
+      if (kind === 'piano') {
+        const tau = Math.max(0.35, Math.min(1.6, 1.6 - (midi - 48) * 0.025)); // los graves duran más
+        fl.frequency.setValueAtTime(Math.min(9000, f0 * 9), at); fl.frequency.setTargetAtTime(Math.min(6000, f0 * 3), at, 0.25);
+        g.gain.linearRampToValueAtTime(0.42 * vol, at + 0.006); g.gain.setTargetAtTime(0.04 * vol, at + 0.01, tau);
+        g.gain.setTargetAtTime(0, end, 0.09);
+      } else {
+        fl.frequency.value = Math.min(5000, f0 * 4);
+        g.gain.linearRampToValueAtTime(0.3 * vol, at + 0.07); g.gain.setTargetAtTime(0.22 * vol, at + 0.1, 0.5);
+        g.gain.setTargetAtTime(0, end, 0.08);
+      }
+      os.connect(fl); fl.connect(g);
+    }
+    g.connect(master);
+    os.start(at); os.stop(end + 0.5);
+    nodes.push({ n: os, end: end + 0.5 });
   }
   function clap(at, vol) {
     const len = Math.floor(ac.sampleRate * 0.12), b = ac.createBuffer(1, len, ac.sampleRate), d = b.getChannelData(0);
@@ -194,6 +325,7 @@ export function playerPanel(view, o) {
   function play() {
     stop();
     try { audio(); } catch (e) { oops(e); return; }
+    if (eligiendo) { eligiendo = false; o.pick(null); }
     const a = inicioCompas(desde);
     if (paso) tramos = [[a, Math.min(score.fin, inicioCompas(desde + 1))]];
     else { const i = score.plan.findIndex((r) => a < r[1] - 0.001); tramos = i < 0 ? [] : [[Math.max(a, score.plan[i][0]), score.plan[i][1]]].concat(score.plan.slice(i + 1).map((r) => [r[0], r[1]])); }
@@ -207,22 +339,32 @@ export function playerPanel(view, o) {
       tramos.forEach((r) => v.notas.forEach((n) => { if (n[0] >= r[0] - 0.001 && n[0] < r[1] - 0.001) { const w = r.w.pos(n[0]); queue.push([r.off + w - r.w0, r.w.pos(Math.min(n[0] + n[1], r[1])) - w, n[2], est[i].vol * (expr ? matiz(v, n[0]) : 1), v.acomp]); } }));
     });
     queue.sort((p, q) => p[0] - q[0]);
-    qi = 0; t0 = ac.currentTime + 0.15; playing = true;
+    qi = 0; t0 = ac.currentTime + 0.15; playing = true; abierto = false;
     const total = off, pages = pageMap();
-    let lastPage = 0;
+    let lastPage = 0, lastBar = -1;
     const tick = () => {
       const now = ac.currentTime;
       while (qi < queue.length && t0 + seg(queue[qi][0]) < now + 1.2) { const n = queue[qi++]; sound(t0 + seg(n[0]), seg(n[1]), n[2], n[3], n[4]); }
       nodes = nodes.filter((x) => x.end > now);
       const q = (now - t0) / seg(1), r = tramos.filter((x) => q < x.off + x.len)[0] || tramos[tramos.length - 1];
-      if (r) { writtenNow = r.w.inv(r.w0 + Math.max(0, q - r.off)); posEl.textContent = 'Compás ' + Math.max(score.uno, compasDe(writtenNow)); }
+      if (r) {
+        writtenNow = r.w.inv(r.w0 + Math.max(0, q - r.off));
+        const bar = Math.max(score.uno, compasDe(writtenNow));
+        if (bar !== lastBar) { lastBar = bar; posEl.textContent = 'Compás ' + bar; }
+        if (q >= 0) showNow(writtenNow);
+      }
       // Pasar página: la de las notas que suenan ahora.
       if (follow && r && q >= 0) { const pg = pageAt(pages, writtenNow); if (pg && pg !== lastPage) { lastPage = pg; o.goPage(pg); } }
+      // Obra larga aún leyéndose: cerca del final de lo leído, se toma lo nuevo y se sigue desde aquí.
+      if (nuevo && !paso && writtenNow > score.fin - score.porCompas * 2) { desde = Math.max(score.uno, compasDe(writtenNow)); esperando = true; stop(); apply(); return; }
       if (q >= total) {
         if (paso && bucle) { play(); return; }
+        // Se acabó lo leído pero falta por leer: se espera y sigue sola cuando llegue.
+        if (leyendo && !paso) { desde = Math.max(score.uno, compasDe(writtenNow)); stop(); esperando = true; draw(); return; }
         stop();
         if (paso && desde < score.compases) { desde += 1; }
-        draw();
+        abierto = true;
+        draw(); showStart();
       }
     };
     timer = setInterval(tick, 100);
@@ -234,7 +376,7 @@ export function playerPanel(view, o) {
     if (playing && keep) desde = Math.max(score.uno, compasDe(writtenNow));
     nodes.forEach((x) => { try { x.n.stop(0); } catch (e) { /* ya parado */ } });
     nodes = []; queue = []; playing = false;
-    if (keep) draw();
+    if (keep) { esperando = false; abierto = true; draw(); showStart(); }
   }
   // Página de cada momento: la de la primera nota que suena (las notas llevan su página).
   function pageMap() {
@@ -247,6 +389,6 @@ export function playerPanel(view, o) {
   load();
   return {
     refresh: () => null,
-    destroy: () => { dead = true; stop(); if (box.parentNode) box.parentNode.removeChild(box); if (ac && ac.close) ac.close().catch(() => null); },
+    destroy: () => { dead = true; stop(); o.pick(null); o.marks(null); if (box.parentNode) box.parentNode.removeChild(box); if (ac && ac.close) ac.close().catch(() => null); },
   };
 }

@@ -256,6 +256,38 @@ export function openReader(root, o) {
       msg.textContent = 'No se puede mostrar esta página: ' + (e && e.message || e);
     });
   }
+  // --- marcas del reproductor: línea por donde va y notas que suenan, en coordenadas de página (0–1).
+  let marks = null, pickFn = null;
+  function drawMarks() {
+    if (!shown) return;
+    shown.slots.forEach((slot) => {
+      let o = slot.mk;
+      const m = marks && (marks.line && marks.line.pg === slot.n || (marks.dots || []).some((d) => d[2] === slot.n)) ? marks : null;
+      if (!m) { if (o) o.style.display = 'none'; return; }
+      if (!o) { o = slot.mk = h('div', { class: 'pmark' }); o.line = h('div', { class: 'pline' }); o.appendChild(o.line); o.dots = []; slot.el.appendChild(o); }
+      o.style.display = '';
+      const L = m.line && m.line.pg === slot.n ? m.line : null;
+      o.line.style.display = L ? '' : 'none';
+      o.line.className = 'pline' + (m.start ? ' start' : '');
+      if (L) { const a = slot.geo.toCss(L.x, L.y0), b = slot.geo.toCss(L.x, L.y1); o.line.style.left = Math.round(a[0]) + 'px'; o.line.style.top = Math.round(Math.min(a[1], b[1])) + 'px'; o.line.style.height = Math.round(Math.abs(b[1] - a[1])) + 'px'; }
+      const ds = (m.dots || []).filter((d) => d[2] === slot.n);
+      while (o.dots.length < ds.length) { const d = h('i', { class: 'pdot' }); o.dots.push(d); o.appendChild(d); }
+      o.dots.forEach((d, i) => { if (i >= ds.length) { d.style.display = 'none'; return; } const c = slot.geo.toCss(ds[i][0], ds[i][1]); d.style.display = ''; d.style.left = Math.round(c[0]) + 'px'; d.style.top = Math.round(c[1]) + 'px'; });
+    });
+  }
+  // Toque sobre la página con «elegir compás»: punto de la página (0–1) bajo el dedo.
+  function pickAt(x, y) {
+    if (!shown) return false;
+    for (let i = 0; i < shown.slots.length; i++) {
+      const sl = shown.slots[i], r = sl.el.getBoundingClientRect();
+      if (x < r.left || x > r.right || y < r.top || y > r.bottom) continue;
+      const k = sl.geo.cssW / (r.width || 1), q = sl.geo.toPage((x - r.left) * k, (y - r.top) * k);
+      const fn = pickFn; pickFn = null; view.classList.remove('picking');
+      fn(sl.n, q[0], q[1]);
+      return true;
+    }
+    return false;
+  }
   function place(sp) {
     const old = shown;
     shown = sp;
@@ -269,6 +301,7 @@ export function openReader(root, o) {
     offset = Math.max(0, Math.min(room, offset));
     zoom = 1; panX = panY = 0;
     scroll();
+    drawMarks();
     refreshUndo();
     if (panel) panel.refresh();
   }
@@ -278,11 +311,14 @@ export function openReader(root, o) {
     if (old.key !== shown.key && !cache[old.key] && windowKeys().indexOf(old.key) >= 0) { cache[old.key] = old; return; }
     dropSpread(old);
   }
-  function overflow() { return shown && lib.prefs.fit === 'width' && shown.slots[0] ? Math.max(0, shown.slots[0].geo.cssH - size()[1]) : 0; }
+  // lift: alto del panel del reproductor; la página se ve encima de él.
+  let lift = 0;
+  function overflow() { return shown && lib.prefs.fit === 'width' && shown.slots[0] ? Math.max(0, shown.slots[0].geo.cssH - (size()[1] - lift)) : 0; }
   function scroll() {
     if (!shown) return;
-    const room = overflow(), sz = size(), hh = shown.slots[0] ? shown.slots[0].geo.cssH : 0;
-    const top = room ? 0 : Math.max(0, Math.floor((sz[1] - hh) / 2));
+    const room = overflow(), sz0 = size(), sz = [sz0[0], sz0[1] - lift], hh = shown.slots[0] ? shown.slots[0].geo.cssH : 0;
+    const f = !room && zoom <= 1.02 && hh > sz[1] ? sz[1] / hh : 1;
+    const top = room ? 0 : Math.max(0, Math.floor((sz[1] - hh * f) / 2));
     shown.el.style.top = top + 'px';
     if (zoom <= 1.02) { zoom = 1; panX = panY = 0; } else {
       // Con zoom, la página no puede despegarse de los bordes; si cabe en alto, se centra.
@@ -290,6 +326,7 @@ export function openReader(root, o) {
       panX = Math.min(0, Math.max(sz[0] - zoom * sz[0], panX));
       panY = ch >= sz[1] ? Math.min(-base, Math.max(sz[1] - ch - base, panY)) : (sz[1] - ch) / 2 - base;
     }
+    if (f < 1) { shown.el.style.webkitTransform = shown.el.style.transform = 'translate3d(' + Math.round(sz[0] * (1 - f) / 2) + 'px,0,0) scale(' + f + ')'; return; }
     shown.el.style.webkitTransform = shown.el.style.transform = 'translate3d(' + Math.round(panX) + 'px,' + Math.round(panY - offset) + 'px,0)' + (zoom > 1 ? ' scale(' + zoom + ')' : '');
   }
   // Se preparan en orden: la siguiente primero.
@@ -533,6 +570,9 @@ export function openReader(root, o) {
       pdf: () => pdf, doc,
       // Pasar página mientras suena: solo si la página que toca no está ya a la vista.
       goPage: (n) => { if (dead || !pdf || n < 1 || n > pdf.pages || (n >= page && n < page + step())) return; page = n; offset = 0; show(); },
+      marks: (m) => { marks = m; drawMarks(); },
+      pick: (fn) => { pickFn = fn; view.classList.toggle('picking', !!fn); },
+      resized: (hgt) => { if (Math.abs(hgt - lift) > 2) { lift = hgt; offset = Math.min(offset, overflow()); scroll(); } },
       close: closePanel,
     });
   }
@@ -540,8 +580,10 @@ export function openReader(root, o) {
     if (!panel) return;
     const p = panel;
     panel = null;
-    view.classList.remove('haspanel');
+    view.classList.remove('haspanel', 'picking');
     p.destroy();
+    marks = null; pickFn = null; drawMarks();
+    if (lift) { lift = 0; offset = Math.min(offset, overflow()); scroll(); }
     if (crop) { crop = false; show(true); }
     bar.classList.remove('hidden');
     hideBarLater();
@@ -582,6 +624,7 @@ export function openReader(root, o) {
     if (s.layer) { s.layer.end(); return; }
     const dx = e.clientX - s.x, dy = e.clientY - s.y;
     if (s.scrolled) return;
+    if (pickFn && !s.far) { pickAt(e.clientX, e.clientY); return; }
     if (s.far) { if (!annot && Math.abs(dx) > 60 && Math.abs(dx) > 2 * Math.abs(dy)) go(dx < 0 ? 1 : -1); return; }
     // Al anotar, el dedo solo pasa página si está reconocido un Apple Pencil.
     if (annot && lib.prefs.hand !== 'stylus') return;
