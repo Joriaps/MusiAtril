@@ -9,11 +9,16 @@ import { watchOffline } from './offline.js';
 
 const root = document.getElementById('app');
 
-// --- Sin zoom, sin rebote ---
-['gesturestart', 'gesturechange', 'gestureend'].forEach((n) => document.addEventListener(n, (e) => e.preventDefault()));
+// --- Zoom y rebote ---
+// En la biblioteca y los menús se puede ampliar con dos dedos (en el móvil se ve pequeño). En el lector no: tiene su
+// propio zoom de la partitura, y la pantalla ampliada dejaba los botones fuera (al abrir una obra se devuelve a su tamaño).
+const inReader = () => !!document.querySelector('.viewer');
+const zoomed = () => { const vv = window.visualViewport; return (vv ? vv.scale : (document.documentElement.clientWidth || 1) / (window.innerWidth || 1)) > 1.02; }; // iOS 10: sin visualViewport
+['gesturestart', 'gesturechange', 'gestureend'].forEach((n) => document.addEventListener(n, (e) => { if (inReader()) e.preventDefault(); }));
 document.addEventListener('touchmove', (e) => {
-  // Dos dedos nunca amplían la app (dentro de una lista, iOS ampliaba la pantalla entera y los botones quedaban fuera).
-  if ((e.touches && e.touches.length > 1) || (e.scale !== undefined && e.scale !== 1)) { e.preventDefault(); return; }
+  // Dos dedos: en el lector los maneja él (dentro de una lista, iOS ampliaba la pantalla entera y los botones quedaban fuera).
+  if ((e.touches && e.touches.length > 1) || (e.scale !== undefined && e.scale !== 1)) { if (inReader()) e.preventDefault(); return; }
+  if (!inReader() && zoomed()) return; // ampliada: un dedo mueve la vista
   let el = e.target;
   if (el && /^(INPUT|TEXTAREA)$/.test(el.tagName)) return;
   while (el && el !== document.body) {
@@ -37,7 +42,7 @@ document.addEventListener('touchstart', (e) => {
 const vpMeta = document.querySelector('meta[name=viewport]');
 function unzoom() {
   const vv = window.visualViewport, scale = vv ? vv.scale : (document.documentElement.clientWidth || 1) / (window.innerWidth || 1);
-  if (!vpMeta || !(scale > 1.02)) return;
+  if (!vpMeta || !(scale > 1.02) || !inReader()) return;
   const c = vpMeta.getAttribute('content');
   vpMeta.setAttribute('content', 'width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=0');
   setTimeout(() => { vpMeta.setAttribute('content', c); window.scrollTo(0, 0); }, 300);

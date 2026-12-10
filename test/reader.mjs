@@ -1,5 +1,5 @@
 // Prueba del lector en la versión web (docs/) con un PDF tuyo de varias páginas: barra de abajo para deslizar
-// por las páginas, rapidez al pasar página y que dos dedos no amplíen la pantalla entera.
+// por las páginas, rapidez al pasar página y que dos dedos amplíen la lista pero no la pantalla del lector.
 // Uso: node test/reader.mjs partitura.pdf [carpeta-docs-a-comparar]
 // Con una segunda carpeta (p. ej. la versión publicada) compara el tiempo de pasar página.
 import fs from 'node:fs';
@@ -48,7 +48,7 @@ async function run(DOCS, port, full) {
     await page.waitForFunction((n) => [...document.querySelectorAll('.item .tapable')].some((x) => x.textContent.toLowerCase().includes(n)), { timeout: 60000 }, name.slice(0, 12).toLowerCase()); await sleep(500);
 
     if (full) {
-      // Dos dedos sobre la lista de partituras: la app debe impedir que se amplíe la pantalla.
+      // Dos dedos sobre la lista de partituras: se deja ampliar (en el móvil se ve pequeño).
       const blocked = await page.evaluate(() => {
         const el = document.querySelector('.scroll') || document.body, r = el.getBoundingClientRect();
         const mk = (id, x) => new Touch({ identifier: id, target: el, clientX: r.left + x, clientY: r.top + 60 });
@@ -56,11 +56,22 @@ async function run(DOCS, port, full) {
         el.dispatchEvent(ev);
         return ev.defaultPrevented;
       });
-      check(blocked, 'dos dedos sobre la lista no amplían la pantalla');
+      check(!blocked, 'dos dedos sobre la lista sí amplían (móvil)');
     }
 
     await page.evaluate((n) => { const l = [...document.querySelectorAll('.item .tapable')].filter((x) => x.textContent.toLowerCase().includes(n.toLowerCase())); l[l.length - 1].click(); }, name.slice(0, 12));
     await page.waitForSelector('.viewer');
+    if (full) {
+      // En el lector, dos dedos sobre la barra no amplían la pantalla (los botones quedaban fuera).
+      const inReader = await page.evaluate(() => {
+        const el = document.querySelector('.viewer .bar'), r = el.getBoundingClientRect();
+        const mk = (id, x) => new Touch({ identifier: id, target: el, clientX: r.left + x, clientY: r.top + 20 });
+        const t = [mk(1, 40), mk(2, 140)], ev = new TouchEvent('touchmove', { touches: t, targetTouches: t, changedTouches: t, bubbles: true, cancelable: true });
+        el.dispatchEvent(ev);
+        return ev.defaultPrevented;
+      });
+      check(inReader, 'en el lector dos dedos no amplían la pantalla');
+    }
     const shownPage = () => page.evaluate(() => { const s = [...document.querySelectorAll('.stage .spread')].pop(); return s ? +s.getAttribute('data-p') : 0; });
     const pages = await page.waitForFunction(() => { const m = /(\d+)\/(\d+)/.exec(document.querySelector('.count').textContent); return m && +m[2]; }, { timeout: 60000 }).then((h) => h.jsonValue());
     await page.waitForFunction(() => document.querySelector('.stage .spread canvas'), { timeout: 60000 });

@@ -114,6 +114,8 @@ button.more { flex: none; min-height: 50px; padding: 6px 18px; font-size: 18px; 
 .bar { position: absolute; z-index: 4; top: 0; left: 0; right: 0; display: flex; align-items: center; padding: 22px 8px 8px; background: rgba(28, 43, 58, .94); color: #fff; }
 .bar button { margin: 0 4px; padding: 6px 16px; flex: none; }
 .bar .grow { margin: 0 8px; white-space: nowrap; }
+/* Móvil: la barra no cabía y «Más» quedaba fuera de la pantalla. Botones más justos y, si aun así no caben, otra fila. */
+@media (max-width: 600px) { .bar { flex-wrap: wrap; padding-left: 4px; padding-right: 4px; } .bar button { margin: 2px; padding: 6px 10px; font-size: 17px; } .bar .grow { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; margin: 0 4px; font-size: 16px; } }
 /* Barra de abajo para deslizar por las páginas: se ve con la de arriba. */
 .scrub { position: absolute; z-index: 4; left: 0; right: 0; bottom: 0; height: 84px; background: rgba(28, 43, 58, .94); touch-action: none; }
 .bar.hidden ~ .scrub, .haspanel .scrub, .annotating .scrub, .concert .bar.hidden ~ .scrub { display: none; }
@@ -130,6 +132,8 @@ button.more { flex: none; min-height: 50px; padding: 6px 18px; font-size: 18px; 
 .hz:last-child { border-right: 0; }
 .hz b { font-size: 90px; line-height: 1; margin-bottom: 12px; text-shadow: 0 0 8px #000; }
 .hz span { display: block; background: #1c2b3a; border: 2px solid #fff; border-radius: 14px; padding: 14px 16px; }
+/* Móvil: las tres zonas son estrechas y el cartel de la derecha se salía. */
+@media (max-width: 600px) { .hz { padding: 6px; font-size: 16px; min-width: 0; } .hz b { font-size: 56px; } .hz span { padding: 8px 6px; border-radius: 10px; max-width: 100%; box-sizing: border-box; overflow-wrap: break-word; } }
 .abar { position: absolute; z-index: 4; left: 0; right: 0; bottom: 0; background: rgba(246, 241, 230, .97); display: flex; flex-wrap: wrap; align-items: center; justify-content: center; padding: 6px; border-top: 2px solid #b28c54; }
 .abar button { margin: 3px; padding: 6px 14px; min-width: 56px; }
 .abar .dot { padding: 0; width: 56px; display: inline-flex; align-items: center; justify-content: center; }
