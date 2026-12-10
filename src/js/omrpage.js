@@ -76,6 +76,17 @@ export function analysePage(img) {
       if (lp !== null && lq !== null && lg !== null && lg < Math.min(lp, lq) - sp * 0.3 && piano.indexOf(i) < 0) piano.push(i, i + 1);
     }
   });
+  // Piano sin llave reconocida (o con corchete recto): los dos pentagramas de abajo de un sistema de 3 o más, si sus
+  // barras de compás cruzan el hueco entre los dos y las del resto del sistema no (en el coro, entre pentagramas va la letra).
+  const isStem = (v) => heads.some((h) => h.up === v || h.dn === v);
+  const spans = (i) => { const s = st[i], q = st[i + 1]; return verts.filter((v) => !isStem(v) && v.y0 <= s.lineY(4, v.x) + s.sp * 0.3 && v.y1 >= q.lineY(0, v.x) - s.sp * 0.3 && v.x > s.x0 + s.sp * 3).length; };
+  const barsOf = (i) => { const s = st[i]; return verts.filter((v) => !isStem(v) && v.y0 <= s.lineY(0, v.x) + s.sp * 0.3 && v.y1 >= s.lineY(4, v.x) - s.sp * 0.3 && v.x > s.x0 + s.sp * 3).length; };
+  groups0.forEach((g) => {
+    if (g.length < 3) return;
+    const i = g[g.length - 2], n = spans(i);
+    if (g[g.length - 1] !== i + 1 || piano.indexOf(i) >= 0 || n < Math.max(2, barsOf(i) * 0.5)) return;
+    if (g.slice(0, -2).every((k) => k + 1 >= st.length || spans(k) <= 1)) piano.push(i, i + 1);
+  });
   let arcs = findArcs(cl, cc, st, heads).filter((a) => inMusic({ x: a.x1, staff: a.staff }));
   arcs = arcs.concat(findTies(bin, st, heads, met, arcs));
   return { st, hdr, accs, verts, heads, dots, rests, groups0, piano, arcs };

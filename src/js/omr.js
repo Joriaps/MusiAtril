@@ -436,7 +436,27 @@ export function staffHeader2(cl, s, firstHead, prev, next, cc) {
   for (let y = Math.round(hi + 2); y < hi + sp * 1.4; y++) for (let xx = cs; xx <= ce; xx++) if (!bracket(xx) && inkAt(xx, y)) { if (Math.abs(xx - mid) < sp * 0.7) inBox++; else outBox++; }
   const eight = inBox > sp * sp * 0.25 && outBox < inBox * 0.3;
   // Si el 8 va pegado a la bola de la clave, la clave baja mucho más (una de sol normal llega a 1,1–1,8 espacios bajo el pentagrama).
-  const clef = up > 0.7 ? ((cc ? eightCC : eight) || down > 2.3 ? 'G8' : 'G') : down < -0.45 ? 'F' : 'C';
+  let clef = up > 0.7 ? ((cc ? eightCC : eight) || down > 2.3 ? 'G8' : 'G') : down < -0.45 ? 'F' : 'C';
+  // Clave de fa antigua (la cola baja casi hasta la última línea): por la altura parece de do, pero casi toda su tinta
+  // queda por encima de la línea del centro; la de do es simétrica respecto a ella.
+  let half = 0, dots = 0;
+  if (clef === 'C') {
+    let hiInk = 0, loInk = 0;
+    for (let xx = cs; xx <= ce; xx++) {
+      if (bracket(xx)) continue;
+      const t = s.lineY(0, xx), m = s.lineY(2, xx), bt = s.lineY(4, xx);
+      for (let y = Math.round(t - sp * 0.5); y <= Math.round(bt + sp * 0.5); y++) if (inkAt(xx, y)) { if (y < m - 1) hiInk++; else if (y > m + 1) loInk++; }
+    }
+    half = hiInk / Math.max(1, loInk);
+    // Los dos puntos de la de fa: columnas con tinta solo junto a los espacios de arriba (a los lados de la línea del fa).
+    const yA = top + sp * 0.5, yB = top + sp * 1.5;
+    for (let xx = Math.round(cs + sp * 1.2); xx < ce + sp * 1.3 && xx < X1; xx++) {
+      let a = 0, b2 = 0, out = 0;
+      for (let y = Math.round(top - sp * 0.3); y <= Math.round(bot + sp * 0.3); y++) if (inkAt(xx, y)) { if (Math.abs(y - yA) < sp * 0.35) a++; else if (Math.abs(y - yB) < sp * 0.35) b2++; else out++; }
+      if (a > 1 && b2 > 1 && out <= 1) dots++;
+    }
+    if (half > 1.4 && (dots > 0 || down < -0.1)) clef = 'F';
+  }
   // Los dos puntos de la clave de fa (a los lados de la línea del fa) son de la clave, no un sostenido de la armadura.
   if (clef === 'F') {
     const yA = top + sp * 0.5, yB = top + sp * 1.5;
@@ -469,7 +489,7 @@ export function staffHeader2(cl, s, firstHead, prev, next, cc) {
     key = flat ? -strokes.length : Math.round(strokes.length / 2);
     if (Math.abs(key) > 7) key = 0;
   }
-  return { clef, key, end: strokes.length ? strokes[strokes.length - 1].x + sp : ce, up: +up.toFixed(1), down: +down.toFixed(1), strokes: strokes.length, dbg: { cs, ce, lo, hi, strokes } };
+  return { clef, key, end: strokes.length ? strokes[strokes.length - 1].x + sp : ce, up: +up.toFixed(1), down: +down.toFixed(1), half: +half.toFixed(2), dots, strokes: strokes.length, dbg: { cs, ce, lo, hi, strokes } };
 }
 
 // Armadura por patrón: se prueba cada posibilidad (0–7 sostenidos o bemoles) y se mira si hay tinta justo donde

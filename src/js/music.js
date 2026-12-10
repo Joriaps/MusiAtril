@@ -557,7 +557,7 @@ export function analyseAll(pages, opts = {}) {
 }
 
 // Versión del lector: si cambia, se vuelven a leer las partituras guardadas.
-export const VERSION = 7;
+export const VERSION = 8;
 
 // Nombres de las voces a partir del nombre de cada pentagrama (S., A., Veu 1, Piano…).
 const ABBR = [[/^(s|sop|soprano|soprani|tiples?)\.?$/i, 'Soprano'], [/^(a|c|alt|alto|contralt|contralto)\.?$/i, 'Contralto'], [/^(t|ten|tenor|tenore)\.?$/i, 'Tenor'], [/^(b|bs|bajo|baix|bass|basso|bar)\.?$/i, 'Bajo'], [/^(p|pno|piano)\.?$/i, 'Piano']];
@@ -571,7 +571,9 @@ function names(pages, ids, voices) {
   // Sin nombre escrito: por la altura media de la voz.
   const median = (id) => { const m = voices[id].filter((n) => !n.rest && n.midi > 0).map((n) => n.midi).sort((a, b) => a - b); return m[Math.floor(m.length / 2)] || 60; };
   const labelOf0 = (k) => (ref[k] && ref[k].label) || '';
-  const bare = ids.filter((id) => !/p$/.test(id) && !nice(labelOf0(parseInt(id, 10)))).sort((a, b) => median(b) - median(a));
+  // Orden: por la altura de su pentagrama y, dentro del mismo pentagrama, primero la voz de arriba (plicas arriba).
+  const staffMed = (k) => { const m = [].concat(...ids.filter((x) => parseInt(x, 10) === k && !/p$/.test(x)).map((x) => voices[x])).filter((n) => !n.rest && n.midi > 0).map((n) => n.midi).sort((a, b) => a - b); return m[Math.floor(m.length / 2)] || 60; };
+  const bare = ids.filter((id) => !/p$/.test(id) && !nice(labelOf0(parseInt(id, 10)))).sort((a, b) => { const ka = parseInt(a, 10), kb = parseInt(b, 10); return ka === kb ? (a < b ? -1 : 1) : staffMed(kb) - staffMed(ka); });
   const ORDER = bare.length === 4 ? ['Soprano', 'Contralto', 'Tenor', 'Bajo'] : bare.length === 3 ? ['Soprano', 'Contralto', 'Bajo'] : null;
   const byPitch = (id) => { if (ORDER) return ORDER[bare.indexOf(id)]; const md = median(id); return md >= 67 ? 'Soprano' : md >= 60 ? 'Contralto' : md >= 53 ? 'Tenor' : 'Bajo'; };
   const labelOf = (k) => (ref[k] && ref[k].label) || '';
