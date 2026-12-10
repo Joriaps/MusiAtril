@@ -24,12 +24,15 @@ export function analysePage(img) {
     return groups.filter((g) => { const t = top((g.x0 + g.x1) / 2), wd = (g.x1 - g.x0 + 1) / sp; return wd > 0.9 && wd < 2.2 && Math.abs(g.y0 - t) < sp * 0.45 && Math.abs(g.y1 - (t + sp * 4)) < sp * 0.45; })[0] || null;
   };
   // Como un músico: clave, luego armadura y luego compás; la armadura se busca solo antes de las cifras del compás.
+  // Un pentagrama que parece empezar mucho más tarde que los de arriba y abajo (línea rota o tapada al principio):
+  // su clave se busca donde empiezan ellos.
+  const from = (i) => { const s = st[i], nb = [st[i - 1], st[i + 1]].filter(Boolean); return nb.length && nb.every((q) => s.x0 > q.x0 + s.sp * 5) ? Object.assign({}, s, { x0: Math.min.apply(null, nb.map((q) => q.x0)) }) : s; };
   const hdr = st.map((s, i) => {
-    const h = staffHeader2(cl, s, null, st[i - 1], st[i + 1], cc), ts = timeSig(s, h.dbg.ce);
+    const fi = from(i), h = staffHeader2(cl, fi, null, st[i - 1], st[i + 1], cc), ts = timeSig(s, h.dbg.ce);
     const to = ts ? Math.min(h.dbg.ce + s.sp * 8, ts.x0 - s.sp * 0.2) : h.dbg.ce + s.sp * 8;
     const k = to - h.dbg.ce > s.sp * 0.6 ? keyByPattern(cl, s, h.clef, h.dbg.ce, to) : { key: 0, score: 0.3 };
     const end = ts ? ts.x1 + s.sp * 0.3 : k.key ? k.x0 + Math.abs(k.key) * k.d : h.dbg.ce;
-    return { clef: h.clef, key: k, end, time: !!ts, tsBox: ts, tsBot: ts ? readTimeBottom(bin, s, ts, met.line) : null };
+    return { clef: h.clef, none: h.dbg.ce - h.dbg.cs < s.sp * 0.5 || (fi !== s && h.clef === 'C'), sx: fi.x0, key: k, end, time: !!ts, tsBox: ts, tsBot: ts ? readTimeBottom(bin, s, ts, met.line) : null };
   });
   // Alteraciones delante de las notas: se reconocen y se borran antes de buscar cabezas.
   const accs = findAccidentals(cl, cc, st, hdr.map((h) => h.end));
@@ -60,6 +63,21 @@ export function analysePage(img) {
   const sm = findSmall(cl, cc, st, heads, verts), inMusic = (o) => o.x > hdr[o.staff].end + st[o.staff].sp * 0.2; // nada antes de clave, armadura y compás
   const dots = sm.dots.filter(inMusic), rests = sm.rests.filter(inMusic);
   const groups0 = groupSystems2(cl, st, verts, heads);
+  // Sin clave a la vista, o el pentagrama se ve empezar mucho más tarde que los demás (lo leído al principio no es la
+  // clave): la de la misma voz en otro sistema igual de la página o, si no, la que se repite cada tantos pentagramas.
+  // Comparado con los otros pentagramas de su sistema; con los de toda la página solo si además salió clave de do
+  // (el primer sistema de una obra suele ir sangrado entero, y ahí la clave leída suele estar bien).
+  const x0s = hdr.map((q) => q.sx).sort((a, b) => a - b), mx0 = x0s[x0s.length >> 1];
+  st.forEach((q, i) => { if (hdr[i].clef === 'C' && hdr[i].sx > mx0 + q.sp * 5) hdr[i].none = true; });
+  groups0.forEach((g) => { if (g.length < 2) return; g.forEach((i) => { const others = g.filter((j) => j !== i).map((j) => hdr[j].sx).sort((a, b) => a - b); if (hdr[i].sx > others[others.length >> 1] + st[i].sp * 5) hdr[i].none = true; }); });
+  const period = (() => { let best = 0, bp = 0; for (let P = 2; P <= 8; P++) { let n = 0, ok = 0; for (let i = 0; i + P < st.length; i++) if (!hdr[i].none && !hdr[i + P].none) { n++; if (hdr[i].clef === hdr[i + P].clef) ok++; } if (n >= 3 && ok / n >= 0.9 && ok / n > best) { best = ok / n; bp = P; } } return bp; })();
+  st.forEach((q, i) => {
+    if (!hdr[i].none) return;
+    const g = groups0.find((x) => x.indexOf(i) >= 0), k = g ? g.indexOf(i) : -1;
+    const o = g && groups0.find((g2) => g2 !== g && g2.length === g.length && !hdr[g2[k]].none);
+    if (o) hdr[i].clef = hdr[o[k]].clef;
+    else if (period) { const j = [i - period, i + period, i - 2 * period, i + 2 * period].find((x) => x >= 0 && x < st.length && !hdr[x].none); if (j !== undefined) hdr[i].clef = hdr[j].clef; }
+  });
   // Llave de piano: forma alta a la izquierda que abarca justo dos pentagramas y se curva (en medio queda más a la izquierda).
   // El corchete del coro es recto. Esos dos pentagramas se tocan como acompañamiento.
   const piano = [];
@@ -89,7 +107,17 @@ export function analysePage(img) {
   });
   let arcs = findArcs(cl, cc, st, heads).filter((a) => inMusic({ x: a.x1, staff: a.staff }));
   arcs = arcs.concat(findTies(bin, st, heads, met, arcs));
-  return { st, hdr, accs, verts, heads, dots, rests, groups0, piano, arcs };
+  // Coro de cuatro en sol, sol, sol, fa: el tercero es el tenor y suena una octava más grave aunque no lleve el 8.
+  const cf = (i) => (i >= 0 && i < st.length ? hdr[i].clef : '');
+  // (solo si la página se repite cada 4 o más pentagramas: voz y piano, sol-sol-fa, no es un coro)
+  // El tenor escrito en sol va en el papel tan alto o más que la contralto (suena una octava más grave); una contralto de
+  // verdad queda por debajo de la soprano (así no se confunde con «solista, soprano, contralto, barítono»).
+  const stepOf = (i) => { const hs = heads.filter((h) => h.staff === i); return hs.length ? hs.reduce((n, h) => n + h.step, 0) / hs.length : null; };
+  const highAsAlto = (i) => { const a = stepOf(i - 1), t = stepOf(i); return a !== null && t !== null && t <= a + 0.5; };
+  if (period >= 4) st.forEach((q, i) => { if (highAsAlto(i) && cf(i) === 'G' && cf(i - 1) === 'G' && cf(i - 2) === 'G' && cf(i + 1) === 'F' && (i < 3 || cf(i - 3) === 'F') && piano.indexOf(i) < 0 && piano.indexOf(i - 1) < 0) hdr[i].clef = 'G8'; });
+  // Pentagramas por sistema según las claves, si su patrón no es todo igual (sol, sol, sol con 8, fa…).
+  const sysPeriod = period && new Set(hdr.slice(0, period).map((h) => h.clef)).size > 1 ? period : 0;
+  return { st, hdr, accs, verts, heads, dots, rests, groups0, piano, arcs, sysPeriod };
 }
 export function buildPage(A, keyVote, flips, sysSize) {
   if (!A.st.length) return A.empty;
@@ -142,6 +170,23 @@ export function buildPage(A, keyVote, flips, sysSize) {
   vst.forEach((v, i) => { v.tag = 'clave ' + hdr[i].clef; });
   let groups = A.groups0;
   if (sysSize > 1) groups = [].concat(...groups.map((g) => (g.length > sysSize && g.length % sysSize === 0 ? Array.from({ length: g.length / sysSize }, (_, k) => g.slice(k * sysSize, (k + 1) * sysSize)) : [g])));
+  // Trozos de sistema seguidos (no se vio la línea que los une) que juntos forman uno completo con las mismas claves
+  // que los sistemas enteros de la página: son un sistema. Si no, la soprano y la contralto sueltas serían la misma voz.
+  // (solo si en esta página las claves se repiten cada sysSize pentagramas: hay obras con sistemas de distinto tamaño)
+  if (sysSize > 1 && A.sysPeriod === sysSize) {
+    const pat = (g) => g.map((i) => hdr[i].clef).join(' '), full = groups.filter((g) => g.length === sysSize).map(pat);
+    const out = [];
+    let buf = [];
+    const size = () => buf.reduce((n, g) => n + g.length, 0);
+    groups.forEach((g) => {
+      if (g.length >= sysSize) { out.push(...buf, g); buf = []; return; }
+      if (buf.length && buf[buf.length - 1][buf[buf.length - 1].length - 1] + 1 !== g[0]) { out.push(...buf); buf = []; }
+      buf.push(g);
+      while (size() > sysSize) out.push(buf.shift());
+      if (size() === sysSize) { const m = [].concat(...buf); if (!full.length || full.indexOf(pat(m)) >= 0) { out.push(m); buf = []; } }
+    });
+    groups = out.concat(buf);
+  }
   const systems = groups.map((g) => g.map((i) => vst[i]));
   const votes = {};
   hdr.forEach((h) => { votes[h.key.key] = (votes[h.key.key] || 0) + h.key.score; });

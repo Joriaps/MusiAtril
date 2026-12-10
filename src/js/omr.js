@@ -394,8 +394,14 @@ export function staffHeader2(cl, s, firstHead, prev, next, cc) {
   // Se saltan el corchete y la línea del sistema (columnas con un trazo vertical largo) y sus restos.
   const nearBracket = (xx) => bracket(xx) || bracket(xx - 1) || bracket(xx - 2) || bracket(xx + 1) || bracket(xx + 2);
   // Llave del piano (curva: en el hueco no está en la misma columna) y líneas de sistema: forma de más de 10 espacios de alto.
-  const tallAt = (xx) => { if (!cc) return false; const a = Math.round(s.lineY(0, xx)), z = Math.round(s.lineY(4, xx)); for (let y = a; y <= z; y += 2) { const l = inkAt(xx, y) ? cc.lab[y * w + xx] : 0; if (l) { const c = cc.comps[l - 1]; if (c.y1 - c.y0 > sp * 10 && c.x1 - c.x0 < sp * 2.5) return true; } } return false; };
-  while (x < X1) { const c = colInfo(x); if (c.n > few && c.best >= sp * 0.5 && c.best < sp * 7.5 && !nearBracket(x) && !tallAt(x)) break; x++; }
+  const tallAt = (xx) => { if (!cc) return false; const a = Math.round(s.lineY(0, xx) - sp * 1.2), z = Math.round(s.lineY(4, xx) + sp * 1.2); for (let y = a; y <= z; y += 2) { const l = inkAt(xx, y) ? cc.lab[y * w + xx] : 0; if (l) { const c = cc.comps[l - 1]; if (c.y1 - c.y0 > sp * 10 && c.x1 - c.x0 < sp * 2.5) return true; } } return false; };
+  // Toda clave tiene tinta dentro del pentagrama en su borde izquierdo (la panza de la de sol, la bola de la de fa);
+  // el gancho del corchete queda por encima o por debajo.
+  const inner = (xx) => { let n = 0; for (let y = Math.round(s.lineY(0, xx) + sp * 0.6); y <= Math.round(s.lineY(4, xx) - sp * 0.6); y++) if (inkAt(xx, y)) n++; return n > few; };
+  const startOk = (xx) => { const c = colInfo(xx); return c.n > few && c.best >= sp * 0.5 && c.best < sp * 7.5 && !nearBracket(xx) && !tallAt(xx) && inner(xx); };
+  while (x < X1 && !startOk(x)) x++;
+  // Un corchete o la línea del sistema poco más a la derecha: lo de antes era el nombre de la voz («I II»), no la clave.
+  for (let xx = x + 1; xx < Math.min(X1, x + sp * 2.5); xx++) if (tallAt(xx)) { x = xx + 1; while (x < X1 && !startOk(x)) x++; xx = x; }
   const cs = x;
   // Clave: hasta el primer hueco vertical de la zona del pentagrama tras al menos 1,5 espacios.
   let gap = 0;
@@ -420,12 +426,14 @@ export function staffHeader2(cl, s, firstHead, prev, next, cc) {
   let eightCC = false;
   if (cc) {
     const inStaff = (c) => c.y1 >= top - 1 && c.y0 <= bot + 1;
-    const mine = cc.comps.filter((c) => c.n > few * 2 && inStaff(c) && (c.x0 + c.x1) / 2 >= cs - 1 && (c.x0 + c.x1) / 2 <= ce + 1 && c.y1 - c.y0 < sp * 9);
+    const mine = cc.comps.filter((c) => c.n > few * 2 && inStaff(c) && (c.x0 + c.x1) / 2 >= cs - 1 && (c.x0 + c.x1) / 2 <= ce + 1 && (c.y1 - c.y0 < sp * 9 || (c.y1 - c.y0 < sp * 9.6 && c.x1 - c.x0 > sp * 1.5))); // un trozo de corchete es estrecho
     if (mine.length) {
       lo = Math.min(...mine.map((c) => c.y0)); hi = Math.max(...mine.map((c) => c.y1));
       const cx0 = Math.min(...mine.map((c) => c.x0)), cx1 = Math.max(...mine.map((c) => c.x1));
+      // La bola de la cola de la clave de sol, cortada al borrar la última línea: empieza pegada al pentagrama.
+      cc.comps.forEach((c) => { if (c.n > few * 2 && !inStaff(c) && c.y0 > bot && c.y0 - bot < sp * 0.6 && c.y1 - bot < sp * 2.2 && (c.x0 + c.x1) / 2 > cx0 && (c.x0 + c.x1) / 2 < cx1) hi = Math.max(hi, c.y1); });
       // El 8 del tenor: forma pequeña aparte, centrada bajo la clave y muy cerca.
-      eightCC = cc.comps.some((c) => !inStaff(c) && c.y0 > hi && c.y0 - hi < sp * 0.9 && c.y1 - c.y0 < sp * 1.6 && c.y1 - c.y0 > sp * 0.5 && (c.x0 + c.x1) / 2 > cx0 && (c.x0 + c.x1) / 2 < cx1);
+      eightCC = cc.comps.some((c) => c.n > few * 3 && c.x1 - c.x0 > sp * 0.4 && !inStaff(c) && c.y0 > hi && c.y0 - hi < sp * 0.9 && c.y1 - c.y0 < sp * 1.6 && c.y1 - c.y0 > sp * 0.5 && (c.x0 + c.x1) / 2 > cx0 && (c.x0 + c.x1) / 2 < cx1);
     }
   }
   const up = (top - lo) / sp, down = (hi - bot) / sp;
@@ -453,9 +461,9 @@ export function staffHeader2(cl, s, firstHead, prev, next, cc) {
     for (let xx = Math.round(cs + sp * 1.2); xx < ce + sp * 1.3 && xx < X1; xx++) {
       let a = 0, b2 = 0, out = 0;
       for (let y = Math.round(top - sp * 0.3); y <= Math.round(bot + sp * 0.3); y++) if (inkAt(xx, y)) { if (Math.abs(y - yA) < sp * 0.35) a++; else if (Math.abs(y - yB) < sp * 0.35) b2++; else out++; }
-      if (a > 1 && b2 > 1 && out <= 1) dots++;
+      if (a > 1 && b2 > 1 && out < a + b2) dots++; // (una alteración de la armadura puede tocar la misma columna)
     }
-    if (half > 1.4 && (dots > 0 || down < -0.1)) clef = 'F';
+    if (half > 1.3 && (dots > 0 || down < -0.1)) clef = 'F';
   }
   // Los dos puntos de la clave de fa (a los lados de la línea del fa) son de la clave, no un sostenido de la armadura.
   if (clef === 'F') {

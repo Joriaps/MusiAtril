@@ -557,7 +557,7 @@ export function analyseAll(pages, opts = {}) {
 }
 
 // Versión del lector: si cambia, se vuelven a leer las partituras guardadas.
-export const VERSION = 8;
+export const VERSION = 9;
 
 // Nombres de las voces a partir del nombre de cada pentagrama (S., A., Veu 1, Piano…).
 const ABBR = [[/^(s|sop|soprano|soprani|tiples?)\.?$/i, 'Soprano'], [/^(a|c|alt|alto|contralt|contralto)\.?$/i, 'Contralto'], [/^(t|ten|tenor|tenore)\.?$/i, 'Tenor'], [/^(b|bs|bajo|baix|bass|basso|bar)\.?$/i, 'Bajo'], [/^(p|pno|piano)\.?$/i, 'Piano']];
@@ -575,7 +575,10 @@ function names(pages, ids, voices) {
   const staffMed = (k) => { const m = [].concat(...ids.filter((x) => parseInt(x, 10) === k && !/p$/.test(x)).map((x) => voices[x])).filter((n) => !n.rest && n.midi > 0).map((n) => n.midi).sort((a, b) => a - b); return m[Math.floor(m.length / 2)] || 60; };
   const bare = ids.filter((id) => !/p$/.test(id) && !nice(labelOf0(parseInt(id, 10)))).sort((a, b) => { const ka = parseInt(a, 10), kb = parseInt(b, 10); return ka === kb ? (a < b ? -1 : 1) : staffMed(kb) - staffMed(ka); });
   const ORDER = bare.length === 4 ? ['Soprano', 'Contralto', 'Tenor', 'Bajo'] : bare.length === 3 ? ['Soprano', 'Contralto', 'Bajo'] : null;
-  const byPitch = (id) => { if (ORDER) return ORDER[bare.indexOf(id)]; const md = median(id); return md >= 67 ? 'Soprano' : md >= 60 ? 'Contralto' : md >= 53 ? 'Tenor' : 'Bajo'; };
+  // Tres o cuatro pentagramas de coro con alguna voz de más (dos voces en un pentagrama): el nombre es el del pentagrama.
+  const stv = bare.map((id) => parseInt(id, 10)).filter((k, i, all) => all.indexOf(k) === i);
+  const BYSTAFF = !ORDER && bare.length > stv.length ? (stv.length === 4 ? ['Soprano', 'Contralto', 'Tenor', 'Bajo'] : stv.length === 3 ? ['Soprano', 'Contralto', 'Bajo'] : null) : null;
+  const byPitch = (id) => { if (ORDER) return ORDER[bare.indexOf(id)]; if (BYSTAFF) return BYSTAFF[stv.indexOf(parseInt(id, 10))]; const md = median(id); return md >= 67 ? 'Soprano' : md >= 60 ? 'Contralto' : md >= 53 ? 'Tenor' : 'Bajo'; };
   const labelOf = (k) => (ref[k] && ref[k].label) || '';
   const out = ids.map((id) => {
     const k = parseInt(id, 10), base = nice(labelOf(k)), two = ids.indexOf(k + 'a') >= 0 && ids.indexOf(k + 'b') >= 0;

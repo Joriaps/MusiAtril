@@ -143,7 +143,9 @@ export function scoreFromAnalyses(As) {
   res.forEach((R) => Object.keys(R.info.votes || {}).forEach((k) => { votes[k] = (votes[k] || 0) + R.info.votes[k]; }));
   const key = +(top(votes, (a, b) => votes[b] - votes[a]) || 0);
   res.forEach((R) => String(R.info.systems || '').split('+').filter(Boolean).forEach((n) => { sizes[n] = (sizes[n] || 0) + 1; }));
-  const sysSize = +(top(sizes, (a, b) => sizes[b] - sizes[a] || b - a) || 0);
+  let sysSize = +(top(sizes, (a, b) => sizes[b] - sizes[a] || b - a) || 0);
+  // Si casi no se ven las líneas que unen los sistemas (salen de uno en uno), lo dice la repetición de las claves.
+  if (sysSize <= 1) { const per = {}; As.forEach((A) => { if (A.sysPeriod) per[A.sysPeriod] = (per[A.sysPeriod] || 0) + 1; }); const p = +(top(per, (a, b) => per[b] - per[a] || b - a) || 0); if (p > 1) sysSize = p; }
   res = As.map((A) => buildPage(A, key, null, sysSize));
   const pages = () => res.map((R) => R.page);
   const r1 = analyseAll(pages(), { beats: 4, beatType: 4 }), cnt = {};
