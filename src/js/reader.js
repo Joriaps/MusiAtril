@@ -331,13 +331,22 @@ export function openReader(root, o) {
   }
   // Se preparan en orden: la siguiente primero.
   function ahead() {
-    if (crop || !pdf) return;
+    if (crop || !pdf || drag) return;
     around().forEach((n) => { prepare(n).catch(() => null); });
     fillLater();
   }
 
   // --- barra de abajo: deslizar el dedo enseña la página (número y miniatura); al soltar, se va a ella.
-  let drag = null, thumbT = 0, thumbs = {};
+  let drag = null, thumbT = 0, thumbs = {}, peekT = 0;
+  // Al deslizar, la página grande también se ve si ya está dibujada (en memoria o guardada); si no, solo la miniatura.
+  function peek(n) {
+    if (!drag || drag.n !== n || n === page || !pdf) return;
+    const go = () => { if (drag && drag.n === n && n !== page) { page = n; offset = 0; show(); } };
+    if (cache[specKey(n)]) { go(); return; }
+    if (!pagecache.enabled || crop) return;
+    const d = doc(), sz = size(), k = step();
+    pagecache.has(pagecache.key(d.blob, n, { w: sz[0] / k, h: sz[1], fit: lib.prefs.fit === 'width' ? 'width' : 'page', adj: adjust(d, n), max: 3300000 / k })).then((ok) => { if (ok) go(); });
+  }
   function setKnob(n) { const f = pdf && pdf.pages > 1 ? (n - 1) / (pdf.pages - 1) : 0; knob.style.left = fill.style.width = (f * 100) + '%'; }
   function pageAtX(x) {
     const r = track.getBoundingClientRect(), f = Math.max(0, Math.min(1, (x - r.left) / (r.width || 1)));
@@ -385,6 +394,8 @@ export function openReader(root, o) {
     if (thumbs[n]) bubble.firstChild.appendChild(thumbs[n]);
     clearTimeout(thumbT);
     thumbT = setTimeout(() => thumb(n), 250);
+    clearTimeout(peekT);
+    peekT = setTimeout(() => peek(n), 90);
   }
   function startDrag(id, x) {
     if (!pdf || pdf.pages < 2) return;
@@ -397,9 +408,9 @@ export function openReader(root, o) {
     if (!drag) return;
     const n = drag.n;
     drag = null;
-    clearTimeout(thumbT);
+    clearTimeout(thumbT); clearTimeout(peekT);
     bubble.classList.add('hidden');
-    if (!cancel && n && n !== page) { page = n; offset = 0; show(); } else setKnob(page);
+    if (!cancel && n && n !== page) { page = n; offset = 0; show(); } else { setKnob(page); ahead(); }
     hideBarLater(4000);
   }
   scrub.addEventListener('touchstart', (e) => { e.preventDefault(); e.stopPropagation(); if (!drag) { const t = e.changedTouches[0]; startDrag(t.identifier, t.clientX); } }, { passive: false });

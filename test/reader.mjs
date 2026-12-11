@@ -104,6 +104,9 @@ async function run(DOCS, port, full) {
       await page.touchscreen.touchMove(r.x + r.w * (mid - 1) / (pages - 1), r.y); await sleep(700);
       const bub = await page.evaluate(() => { const b = document.querySelector('.sbub'); return { on: getComputedStyle(b).display !== 'none', t: b.textContent, thumb: !!b.querySelector('canvas') }; });
       check(bub.on && bub.t === 'Página ' + mid + ' de ' + pages, 'al deslizar se ve la página: «' + bub.t + '»' + (bub.thumb ? ' con miniatura' : ' (miniatura aún dibujándose)'));
+      // La página grande también, sin soltar: ya se había visto, así que está guardada.
+      const big = await page.evaluate(() => document.querySelector('.bar .grow').textContent);
+      check(new RegExp(' ' + mid + '/').test(big), 'sin soltar el dedo se ve la página grande (' + big.split('·').pop().trim() + ')');
       await page.screenshot({ path: path.join(root, 'test', 'tmp-web', 'deslizar.png'), clip: { x: 0, y: 0, width: 1024, height: 1366, scale: 0.5 } });
       await page.touchscreen.touchEnd();
       await page.waitForFunction((w) => { const s = [...document.querySelectorAll('.stage .spread')].pop(); return s && +s.getAttribute('data-p') === w; }, { timeout: 60000 }, mid);
