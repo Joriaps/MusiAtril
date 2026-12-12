@@ -21,18 +21,49 @@ export function analysePage(img) {
     const sp = s.sp, top = (x) => s.lineY(0, x), cs = cc.comps.filter((c) => { const cx = (c.x0 + c.x1) / 2; return c.n > 3 && cx > from && cx < from + sp * 10 && c.y1 > top(cx) - sp * 0.6 && c.y0 < top(cx) + sp * 4.6 && c.y1 - c.y0 < sp * 4.8; }).sort((a, b) => a.x0 - b.x0);
     const groups = [];
     cs.forEach((c) => { const g = groups[groups.length - 1]; if (g && c.x0 <= g.x1 + 1) { g.x1 = Math.max(g.x1, c.x1); g.y0 = Math.min(g.y0, c.y0); g.y1 = Math.max(g.y1, c.y1); } else groups.push({ x0: c.x0, x1: c.x1, y0: c.y0, y1: c.y1 }); });
-    return groups.filter((g) => { const t = top((g.x0 + g.x1) / 2), wd = (g.x1 - g.x0 + 1) / sp; return wd > 0.9 && wd < 2.2 && Math.abs(g.y0 - t) < sp * 0.45 && Math.abs(g.y1 - (t + sp * 4)) < sp * 0.45; })[0] || null;
+    const digits = groups.filter((g) => { const t = top((g.x0 + g.x1) / 2), wd = (g.x1 - g.x0 + 1) / sp; return wd > 0.9 && wd < 2.2 && Math.abs(g.y0 - t) < sp * 0.45 && Math.abs(g.y1 - (t + sp * 4)) < sp * 0.45; })[0];
+    if (digits) return digits;
+    // «C» (4/4) o «¢» (2/2): una forma entre la segunda y la cuarta línea (la ¢ con su raya, más alta), justo después
+    // de la armadura; si no, la «C» se leía como una redonda y todo iba un compás desplazado.
+    // (al borrar las líneas la «C» puede quedar en dos trozos: se prueban también dos seguidos muy juntos; los
+    // bemoles de la armadura juntos no llegan a 1,3 espacios de ancho)
+    const both = groups.concat(groups.slice(1).map((g, i) => { const f = groups[i]; return g.x0 - f.x1 < sp * 0.5 ? { x0: f.x0, x1: g.x1, y0: Math.min(f.y0, g.y0), y1: Math.max(f.y1, g.y1) } : null; }).filter(Boolean));
+    // La «C» está abierta por la derecha: en su fila del centro hay tinta a la izquierda y nada en el tercio derecho
+    // (un acorde o una nota tienen tinta de lado a lado).
+    // (alguna fila cerca del centro con tinta a la izquierda y ninguna en el tercio derecho; la línea del centro se
+    // borra, así que vale cualquier fila hasta 0,4 espacios por encima o por debajo)
+    const open = (g) => { const w = g.x1 - g.x0 + 1, m = (g.y0 + g.y1) / 2; for (let y = Math.round(m - sp * 0.4); y <= m + sp * 0.4; y++) { let l = 0, r = 0; for (let x = g.x0; x <= g.x1; x++) if (cl.b[y * cl.w + x]) { if (x < g.x0 + w * 0.3) l++; else if (x > g.x0 + w * 0.7) r++; } if (l > 0 && !r) return true; } return false; };
+    // La raya de la «¢»: tinta seguida en el centro de la forma casi de arriba abajo (una blanca con plica la tiene a un lado).
+    const bar = (g) => { const w = g.x1 - g.x0 + 1; for (let x = Math.round(g.x0 + w * 0.35); x <= g.x0 + w * 0.65; x++) { let n = 0; for (let y = g.y0; y <= g.y1; y++) if (cl.b[y * cl.w + x]) n++; if (n > (g.y1 - g.y0) * 0.7) return true; } return false; };
+    const c = both.filter((g) => { const t = top((g.x0 + g.x1) / 2), wd = (g.x1 - g.x0 + 1) / sp; return wd > 1.3 && wd < 2.1 && g.x0 < from + sp * 7 && Math.abs((g.y0 + g.y1) / 2 - (t + sp * 2)) < sp * 0.35 && (g.y1 - g.y0) / sp > 1.6 && (g.y1 - g.y0) / sp < 2.5 && open(g); })[0];
+    if (c) { c.c = true; return c; }
+    const cut = both.filter((g) => { const t = top((g.x0 + g.x1) / 2), wd = (g.x1 - g.x0 + 1) / sp; return wd > 1.3 && wd < 2.1 && g.x0 < from + sp * 7 && Math.abs((g.y0 + g.y1) / 2 - (t + sp * 2)) < sp * 0.5 && (g.y1 - g.y0) / sp >= 2.5 && (g.y1 - g.y0) / sp < 3.8 && bar(g); })[0];
+    if (cut) { cut.c = 2; return cut; }
+    return null;
   };
   // Como un músico: clave, luego armadura y luego compás; la armadura se busca solo antes de las cifras del compás.
   // Un pentagrama que parece empezar mucho más tarde que los de arriba y abajo (línea rota o tapada al principio):
   // su clave se busca donde empiezan ellos.
   const from = (i) => { const s = st[i], nb = [st[i - 1], st[i + 1]].filter(Boolean); return nb.length && nb.every((q) => s.x0 > q.x0 + s.sp * 5) ? Object.assign({}, s, { x0: Math.min.apply(null, nb.map((q) => q.x0)) }) : s; };
-  const hdr = st.map((s, i) => {
-    const fi = from(i), h = staffHeader2(cl, fi, null, st[i - 1], st[i + 1], cc), ts = timeSig(s, h.dbg.ce);
+  const head = (s, h, ts) => {
     const to = ts ? Math.min(h.dbg.ce + s.sp * 8, ts.x0 - s.sp * 0.2) : h.dbg.ce + s.sp * 8;
     const k = to - h.dbg.ce > s.sp * 0.6 ? keyByPattern(cl, s, h.clef, h.dbg.ce, to) : { key: 0, score: 0.3 };
     const end = ts ? ts.x1 + s.sp * 0.3 : k.key ? k.x0 + Math.abs(k.key) * k.d : h.dbg.ce;
-    return { clef: h.clef, none: h.dbg.ce - h.dbg.cs < s.sp * 0.5 || (fi !== s && h.clef === 'C'), sx: fi.x0, key: k, end, time: !!ts, tsBox: ts, tsBot: ts ? readTimeBottom(bin, s, ts, met.line) : null };
+    return { key: k, end, time: !!ts, tsBox: ts, tsBot: ts ? (ts.c ? (ts.c === 2 ? 2 : 4) : readTimeBottom(bin, s, ts, met.line)) : null };
+  };
+  const hdr = st.map((s, i) => {
+    const fi = from(i), h = staffHeader2(cl, fi, null, st[i - 1], st[i + 1], cc);
+    return Object.assign({ clef: h.clef, none: h.dbg.ce - h.dbg.cs < s.sp * 0.5 || (fi !== s && h.clef === 'C'), sx: fi.x0, h }, head(s, h, timeSig(s, h.dbg.ce)));
+  });
+  // El compás va a la misma altura en todos los pentagramas de un sistema: si el de al lado lo tiene más a la derecha
+  // (una «C» tras la armadura) y en este se tomó por compás un trozo de la clave, o no se encontró, se busca allí.
+  hdr.forEach((H, i) => {
+    const s = st[i];
+    [hdr[i - 1], hdr[i + 1]].forEach((N) => {
+      if (!N || !N.tsBox || (H.tsBox && H.tsBox.x1 >= N.tsBox.x0 - s.sp * 0.5) || N.tsBox.x0 - H.h.dbg.ce > s.sp * 9) return;
+      const t2 = timeSig(s, N.tsBox.x0 - s.sp * 1.5);
+      if (t2 && Math.abs(t2.x0 - N.tsBox.x0) < s.sp * 1.5) Object.assign(H, head(s, H.h, t2));
+    });
   });
   // Alteraciones delante de las notas: se reconocen y se borran antes de buscar cabezas.
   const accs = findAccidentals(cl, cc, st, hdr.map((h) => h.end));
