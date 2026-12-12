@@ -6,6 +6,10 @@ import { analyseAll, summarize, partAt } from './music.js';
 // Imagen en gris de una página: la imagen escaneada más grande que lleva dentro (a su resolución original);
 // si no hay ninguna y estamos en un navegador, se dibuja la página en un lienzo.
 export function pageGray(pg, OPS) {
+  return rawImage(pg, OPS).then((r) => (r.raw ? fromImage(r.raw) : r.gray));
+}
+// La imagen tal cual viene en el PDF ({raw}: sin convertir, para pasarla al proceso aparte) o, si no hay, dibujada ({gray}).
+export function rawImage(pg, OPS) {
   return pg.getOperatorList().then((ol) => {
     let best = null;
     for (let i = 0; i < ol.fnArray.length; i++) {
@@ -14,12 +18,12 @@ export function pageGray(pg, OPS) {
       try { im = pg.objs.get(ol.argsArray[i][0]); } catch (e) { im = null; }
       if (im && im.data && (!best || im.width * im.height > best.width * best.height)) best = im;
     }
-    if (best && best.width * best.height > 250000) return fromImage(best);
-    if (typeof document === 'undefined') return null;
-    return render(pg);
+    if (best && best.width * best.height > 250000) return { raw: best };
+    if (typeof document === 'undefined') return { gray: null };
+    return render(pg).then((gray) => ({ gray }));
   });
 }
-function fromImage(best) {
+export function fromImage(best) {
   const n = best.width * best.height, g = new Uint8Array(n), d = best.data;
   if (best.kind === 1) { // 1 bit por píxel
     const row = (best.width + 7) >> 3;
@@ -89,7 +93,7 @@ function fixByRhythm(res, r, full) {
 
 
 // De las páginas ya analizadas a la partitura: armadura votada, tamaño de sistema, compás por el ritmo y blancas corregidas.
-const BLANK = { w: 8, h: 8, g: new Uint8Array(64).fill(255) };
+export const BLANK = { w: 8, h: 8, g: new Uint8Array(64).fill(255) };
 const top = (o, cmp) => Object.keys(o).sort(cmp)[0];
 
 // Como un músico: todos los sistemas de una obra repiten el mismo orden de claves (p. ej. sol-sol-sol-fa).
@@ -178,7 +182,48 @@ export function scoreFromAnalyses(As) {
 }
 
 // Partitura escaneada entera (pdf.js). onStep(i, n) para ir diciendo por qué página va.
+// En el navegador el análisis va en un proceso aparte (omr-worker.js): así no corta la música mientras se lee el resto.
+// Si no se puede (o falla), se hace aquí como antes.
 export function readScanned(pdf, OPS, onStep, onPart) {
+  let w = null;
+  try { if (typeof window !== 'undefined' && window.Worker) w = new window.Worker('omr-worker.js'); } catch (e) { w = null; }
+  if (!w) return readHere(pdf, OPS, onStep, onPart);
+  return readApart(w, pdf, OPS, onStep, onPart).then((s) => { w.terminate(); return s; }, (e) => {
+    w.terminate();
+    if (e && e.apart) return readHere(pdf, OPS, onStep, onPart); // el proceso aparte no arrancó: aquí
+    throw e;
+  });
+}
+function readApart(w, pdf, OPS, onStep, onPart) {
+  const n = pdf.numPages, waiting = {};
+  let seq = 0, started = false;
+  const ask = (msg, transfer) => new Promise((ok, ko) => { const id = ++seq; waiting[id] = { ok, ko }; msg.id = id; w.postMessage(msg, transfer || []); });
+  w.onmessage = (e) => { const d = e.data, q = waiting[d.id]; if (!q) return; delete waiting[d.id]; started = true; if (d.error) q.ko(new Error(d.error)); else q.ok(d); };
+  w.onerror = (e) => { const err = new Error((e && e.message) || 'el proceso aparte ha fallado'); err.apart = !started; Object.keys(waiting).forEach((k) => { waiting[k].ko(err); delete waiting[k]; }); if (e && e.preventDefault) e.preventDefault(); };
+  // Imagen de una página lista para mandar (copia de los datos: se pasan sin copiar otra vez).
+  const get = (i) => pdf.getPage(i).then((pg) => rawImage(pg, OPS).then((r) => {
+    let msg, tr;
+    if (r.raw) { const data = new Uint8Array(r.raw.data); msg = { type: 'page', raw: { width: r.raw.width, height: r.raw.height, kind: r.raw.kind, data } }; tr = [data.buffer]; }
+    else if (r.gray) { msg = { type: 'page', gray: r.gray }; tr = [r.gray.g.buffer]; } else msg = { type: 'page' };
+    try { pg.cleanup(); } catch (e) { /* nada */ }
+    return { msg, tr };
+  }));
+  // De una en una, pero la siguiente se va sacando del PDF mientras se analiza la actual.
+  let p = Promise.resolve(), next = get(1);
+  for (let i = 1; i <= n; i++) {
+    p = p.then(() => next).then((pp) => {
+      if (onStep) onStep(i, n);
+      const done = ask(pp.msg, pp.tr);
+      next = i < n ? get(i + 1) : null;
+      return done;
+    }).then(() => {
+      if (onPart && partAt(i, n)) return ask({ type: 'score' }).then((d) => { if (d.s && d.s.voces && d.s.voces.length) onPart(d.s, i, n); });
+      return null;
+    });
+  }
+  return p.then(() => ask({ type: 'score' })).then((d) => d.s);
+}
+function readHere(pdf, OPS, onStep, onPart) {
   const As = [];
   let p = Promise.resolve();
   for (let i = 1; i <= pdf.numPages; i++) {

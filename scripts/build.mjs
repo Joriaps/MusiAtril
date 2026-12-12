@@ -35,6 +35,12 @@ const bundle = await esbuild.build({
   define: { __VERSION__: JSON.stringify(pkg.version), __PDFJS__: JSON.stringify(PDFJS), __WEB__: String(WEB) },
 });
 out['app.js'] = min(toES5(bundle.outputFiles[0].text, 'app.js'));
+// Proceso aparte para leer las partituras escaneadas sin cortar la música.
+const omrw = await esbuild.build({
+  entryPoints: [R('src/js/omrworker.js')], bundle: true, format: 'iife', write: false, target: 'es2017', charset: 'utf8',
+  define: { __VERSION__: JSON.stringify(pkg.version), __PDFJS__: JSON.stringify(PDFJS), __WEB__: String(WEB) },
+});
+out['omr-worker.js'] = min(toES5(omrw.outputFiles[0].text, 'omr-worker.js'));
 out['app.css'] = lf(R('src/app.css'));
 out['index.html'] = lf(R('src/index.html')).replace('__CSP__', CSP);
 if (WEB) {

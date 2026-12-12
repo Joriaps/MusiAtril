@@ -17,7 +17,7 @@ export function playerPanel(view, o) {
   let dead = false, score = null, est = [], vel = 1, desde = 1, paso = false, bucle = false, expr = true;
   let ac = null, master = null, timer = 0, nodes = [], queue = [], qi = 0, t0 = 0, tramos = [], playing = false, writtenNow = 0, follow = lib.prefs.follow !== 0;
   // Lectura por partes: leyendo = {i, n} mientras falta; nuevo = lo último leído aún sin usar; esperando = se acabó lo leído.
-  let leyendo = null, nuevo = null, esperando = false, abierto = true, eligiendo = false;
+  let leyendo = null, nuevo = null, esperando = false, abierto = true, eligiendo = false, lastW = 0;
   const key = 'musica/' + o.doc().id;
 
   // --- leer (o recuperar lo ya leído)
@@ -47,11 +47,18 @@ export function playerPanel(view, o) {
   function apply() {
     if (!nuevo) return;
     const viejas = score.voces.map((v, i) => [v.nombre, est[i]]), sonaba = esperando;
+    // Sonando: dónde y cuándo suena lo siguiente a lo ya programado, para seguir desde ahí sin parar.
+    let cont = null;
+    if (playing && !esperando) {
+      const a = lastW + 0.0005, r = tramos.filter((x) => a >= x[0] - 0.001 && a < x[1])[0];
+      if (r) cont = { a, t: t0 + seg(r.off + r.w.pos(a) - r.w0) };
+    }
     score = nuevo; nuevo = null;
     if (!score.voces || !score.voces.length) return;
     prepare(score);
     est = score.voces.map((v) => { const e = viejas.find((x) => x[0] === v.nombre); return e ? e[1] : { oir: true, vol: v.acomp ? 0.45 : 0.85 }; });
-    if (sonaba) { esperando = false; play(); } else if (!playing) { draw(); showStart(); }
+    if (cont) play(cont);
+    else if (sonaba) { esperando = false; play(); } else if (!playing) { draw(); showStart(); }
   }
   function fail(e) {
     clear(box).appendChild(h('div', null, h('p', { class: 'pmsg', text: 'No se han podido leer las notas: ' + (e && e.message || e) }),
@@ -322,11 +329,11 @@ export function playerPanel(view, o) {
     nodes.push({ n: s, end: at + 0.2 });
   }
 
-  function play() {
-    stop();
+  function play(cont) {
+    if (cont) { clearInterval(timer); timer = 0; } else stop();
     try { audio(); } catch (e) { oops(e); return; }
     if (eligiendo) { eligiendo = false; o.pick(null); }
-    const a = inicioCompas(desde);
+    const a = cont ? cont.a : inicioCompas(desde);
     if (paso) tramos = [[a, Math.min(score.fin, inicioCompas(desde + 1))]];
     else { const i = score.plan.findIndex((r) => a < r[1] - 0.001); tramos = i < 0 ? [] : [[Math.max(a, score.plan[i][0]), score.plan[i][1]]].concat(score.plan.slice(i + 1).map((r) => [r[0], r[1]])); }
     // Tiempo de interpretación de cada tramo (calderones, «rit.»…); lo marcado «al final» solo en la última pasada.
@@ -336,15 +343,15 @@ export function playerPanel(view, o) {
     queue = [];
     score.voces.forEach((v, i) => {
       if (!est[i].oir || !est[i].vol) return;
-      tramos.forEach((r) => v.notas.forEach((n) => { if (n[0] >= r[0] - 0.001 && n[0] < r[1] - 0.001) { const w = r.w.pos(n[0]); queue.push([r.off + w - r.w0, r.w.pos(Math.min(n[0] + n[1], r[1])) - w, n[2], est[i].vol * (expr ? matiz(v, n[0]) : 1), v.acomp]); } }));
+      tramos.forEach((r) => v.notas.forEach((n) => { if (n[0] >= r[0] - 0.001 && n[0] < r[1] - 0.001) { const w = r.w.pos(n[0]); queue.push([r.off + w - r.w0, r.w.pos(Math.min(n[0] + n[1], r[1])) - w, n[2], est[i].vol * (expr ? matiz(v, n[0]) : 1), v.acomp, n[0]]); } }));
     });
     queue.sort((p, q) => p[0] - q[0]);
-    qi = 0; t0 = ac.currentTime + 0.15; playing = true; abierto = false;
+    qi = 0; t0 = cont ? cont.t : ac.currentTime + 0.15; playing = true; abierto = false; lastW = cont ? lastW : 0;
     const total = off, pages = pageMap();
     let lastPage = 0, lastBar = -1;
     const tick = () => {
       const now = ac.currentTime;
-      while (qi < queue.length && t0 + seg(queue[qi][0]) < now + 1.2) { const n = queue[qi++]; sound(t0 + seg(n[0]), seg(n[1]), n[2], n[3], n[4]); }
+      while (qi < queue.length && t0 + seg(queue[qi][0]) < now + 1.2) { const n = queue[qi++]; sound(t0 + seg(n[0]), seg(n[1]), n[2], n[3], n[4]); lastW = Math.max(lastW, n[5]); }
       nodes = nodes.filter((x) => x.end > now);
       const q = (now - t0) / seg(1), r = tramos.filter((x) => q < x.off + x.len)[0] || tramos[tramos.length - 1];
       if (r) {
@@ -356,7 +363,7 @@ export function playerPanel(view, o) {
       // Pasar página: la de las notas que suenan ahora.
       if (follow && r && q >= 0) { const pg = pageAt(pages, writtenNow); if (pg && pg !== lastPage) { lastPage = pg; o.goPage(pg); } }
       // Obra larga aún leyéndose: cerca del final de lo leído, se toma lo nuevo y se sigue desde aquí.
-      if (nuevo && !paso && writtenNow > score.fin - score.porCompas * 2) { desde = Math.max(score.uno, compasDe(writtenNow)); esperando = true; stop(); apply(); return; }
+      if (nuevo && !paso && writtenNow > score.fin - score.porCompas * 2) { apply(); return; }
       if (q >= total) {
         if (paso && bucle) { play(); return; }
         // Se acabó lo leído pero falta por leer: se espera y sigue sola cuando llegue.
