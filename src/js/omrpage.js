@@ -117,7 +117,12 @@ export function analysePage(img) {
   if (period >= 4) st.forEach((q, i) => { if (highAsAlto(i) && cf(i) === 'G' && cf(i - 1) === 'G' && cf(i - 2) === 'G' && cf(i + 1) === 'F' && (i < 3 || cf(i - 3) === 'F') && piano.indexOf(i) < 0 && piano.indexOf(i - 1) < 0) hdr[i].clef = 'G8'; });
   // Pentagramas por sistema según las claves, si su patrón no es todo igual (sol, sol, sol con 8, fa…).
   const sysPeriod = period && new Set(hdr.slice(0, period).map((h) => h.clef)).size > 1 ? period : 0;
-  return { st, hdr, accs, verts, heads, dots, rests, groups0, piano, arcs, sysPeriod, w: img.w, h: img.h };
+  return { st, hdr, accs, verts, heads, dots, rests, groups0, piano, arcs, sysPeriod, w: img.w, h: img.h, place: img.place };
+}
+// Caja de la página en coordenadas de la imagen (y virtual = −fila), contando el margen alrededor del escaneo.
+function pageBox(A) {
+  const pl = A.place || { x: 0, y: 0, w: 1, h: 1 }, w = (A.w || 1) / (pl.w || 1), h = (A.h || 1) / (pl.h || 1);
+  return { x0: -pl.x * w, top: pl.y * h, w, h };
 }
 export function buildPage(A, keyVote, flips, sysSize) {
   if (!A.st.length) return A.empty;
@@ -190,5 +195,5 @@ export function buildPage(A, keyVote, flips, sysSize) {
   const systems = groups.map((g) => g.map((i) => vst[i]));
   const votes = {};
   hdr.forEach((h) => { votes[h.key.key] = (votes[h.key.key] || 0) + h.key.score; });
-  return { st, V0, heads, verts, page: { box: { x0: 0, top: 0, w: A.w || 1, h: A.h || 1 }, staves: vst, systems, glyphs, V, beams, arcs: (A.arcs || []).map((a) => ({ x0: a.x0, x1: a.x1, y: vy(a.staff, (a.x0 + a.x1) / 2, a.y) })), texts: [], hl: [] }, info: { accs: accs.length, staves: st.length, heads: heads.length, rests: rests.length, dots: dots.length, clefs: hdr.map((h) => h.clef).join(' '), votes, systems: systems.map((s) => s.length).join('+') } };
+  return { st, V0, heads, verts, page: { box: pageBox(A), staves: vst, systems, glyphs, V, beams, arcs: (A.arcs || []).map((a) => ({ x0: a.x0, x1: a.x1, y: vy(a.staff, (a.x0 + a.x1) / 2, a.y) })), texts: [], hl: [] }, info: { accs: accs.length, staves: st.length, heads: heads.length, rests: rests.length, dots: dots.length, clefs: hdr.map((h) => h.clef).join(' '), votes, systems: systems.map((s) => s.length).join('+') } };
 }

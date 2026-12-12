@@ -171,3 +171,10 @@ button.more { flex: none; min-height: 50px; padding: 6px 18px; font-size: 18px; 
 .pnum { min-width: 44px; text-align: center; font-size: 22px; }
 .pmsg { font-size: 20px; font-weight: bold; }
 .pnota { margin: 4px 0; padding: 8px 12px; background: #fff4d6; border-radius: 8px; }
+/* Panel del reproductor en el móvil mientras suena: una sola fila y el aviso de lectura pequeño. */
+.prow.corto { flex-wrap: nowrap; }
+.prow.corto > * { margin: 2px 3px; }
+.prow.corto button { padding: 6px 14px; min-width: 48px; }
+.prow.corto .ppos { min-width: 0; font-size: 18px; white-space: nowrap; }
+.pnota.corto { font-size: 14px; padding: 4px 8px; margin: 2px 0; }
+@media (max-width: 600px) { .player { padding: 6px 8px; } }

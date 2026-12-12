@@ -6,21 +6,31 @@ import { analyseAll, summarize, partAt } from './music.js';
 // Imagen en gris de una página: la imagen escaneada más grande que lleva dentro (a su resolución original);
 // si no hay ninguna y estamos en un navegador, se dibuja la página en un lienzo.
 export function pageGray(pg, OPS) {
-  return rawImage(pg, OPS).then((r) => (r.raw ? fromImage(r.raw) : r.gray));
+  return rawImage(pg, OPS).then((r) => { const g = r.raw ? fromImage(r.raw) : r.gray; if (g) g.place = r.place; return g; });
+}
+// Dónde va la imagen dentro de la página (de 0 a 1): muchos escaneos dejan margen alrededor. Se sigue la matriz con la
+// que se pinta (sin giros: escaneos normales).
+function placeOf(ol, OPS, k, view) {
+  let m = [1, 0, 0, 1, 0, 0];
+  const st = [], mul = (a, b) => [a[0] * b[0] + a[2] * b[1], a[1] * b[0] + a[3] * b[1], a[0] * b[2] + a[2] * b[3], a[1] * b[2] + a[3] * b[3], a[0] * b[4] + a[2] * b[5] + a[4], a[1] * b[4] + a[3] * b[5] + a[5]];
+  for (let i = 0; i < k; i++) { const f = ol.fnArray[i]; if (f === OPS.save) st.push(m); else if (f === OPS.restore) m = st.pop() || m; else if (f === OPS.transform) m = mul(m, ol.argsArray[i]); }
+  const W = (view[2] - view[0]) || 1, H = (view[3] - view[1]) || 1;
+  if (Math.abs(m[1]) > 1e-6 || Math.abs(m[2]) > 1e-6 || !m[0] || !m[3]) return { x: 0, y: 0, w: 1, h: 1 };
+  return { x: (Math.min(m[4], m[4] + m[0]) - view[0]) / W, y: (view[3] - Math.max(m[5], m[5] + m[3])) / H, w: Math.abs(m[0]) / W, h: Math.abs(m[3]) / H };
 }
 // La imagen tal cual viene en el PDF ({raw}: sin convertir, para pasarla al proceso aparte) o, si no hay, dibujada ({gray}).
 export function rawImage(pg, OPS) {
   return pg.getOperatorList().then((ol) => {
-    let best = null;
+    let best = null, at = 0;
     for (let i = 0; i < ol.fnArray.length; i++) {
       if (ol.fnArray[i] !== OPS.paintImageXObject) continue;
       let im = null;
       try { im = pg.objs.get(ol.argsArray[i][0]); } catch (e) { im = null; }
-      if (im && im.data && (!best || im.width * im.height > best.width * best.height)) best = im;
+      if (im && im.data && (!best || im.width * im.height > best.width * best.height)) { best = im; at = i; }
     }
-    if (best && best.width * best.height > 250000) return { raw: best };
+    if (best && best.width * best.height > 250000) return { raw: best, place: placeOf(ol, OPS, at, pg.view || [0, 0, 1, 1]) };
     if (typeof document === 'undefined') return { gray: null };
-    return render(pg).then((gray) => ({ gray }));
+    return render(pg).then((gray) => ({ gray, place: { x: 0, y: 0, w: 1, h: 1 } }));
   });
 }
 export function fromImage(best) {
@@ -203,8 +213,8 @@ function readApart(w, pdf, OPS, onStep, onPart) {
   // Imagen de una página lista para mandar (copia de los datos: se pasan sin copiar otra vez).
   const get = (i) => pdf.getPage(i).then((pg) => rawImage(pg, OPS).then((r) => {
     let msg, tr;
-    if (r.raw) { const data = new Uint8Array(r.raw.data); msg = { type: 'page', raw: { width: r.raw.width, height: r.raw.height, kind: r.raw.kind, data } }; tr = [data.buffer]; }
-    else if (r.gray) { msg = { type: 'page', gray: r.gray }; tr = [r.gray.g.buffer]; } else msg = { type: 'page' };
+    if (r.raw) { const data = new Uint8Array(r.raw.data); msg = { type: 'page', place: r.place, raw: { width: r.raw.width, height: r.raw.height, kind: r.raw.kind, data } }; tr = [data.buffer]; }
+    else if (r.gray) { msg = { type: 'page', place: r.place, gray: r.gray }; tr = [r.gray.g.buffer]; } else msg = { type: 'page' };
     try { pg.cleanup(); } catch (e) { /* nada */ }
     return { msg, tr };
   }));

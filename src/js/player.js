@@ -81,6 +81,7 @@ export function playerPanel(view, o) {
     sc.pts = [];
     sc.voces.forEach((v, vi) => v.notas.forEach((n) => { if (n.length > 6 && n[6] >= 0) sc.pts.push([n[0], n[0] + n[1], n[4], n[5], n[3], n[6], vi]); }));
     sc.pts.sort((a, b) => a[0] - b[0]);
+    sc.pv = sc.voces.map((v, vi) => sc.pts.filter((n) => n[6] === vi));
     sc.maxDur = sc.voces.reduce((m, v) => v.notas.reduce((x, n) => Math.max(x, n[1]), m), 1);
     desde = Math.max(sc.uno, Math.min(sc.compases, desde));
   }
@@ -156,19 +157,31 @@ export function playerPanel(view, o) {
   // Primera nota en o después del tiempo t (búsqueda binaria en las notas ordenadas).
   function firstAt(t) { const P = score.pts; let lo = 0, hi = P.length; while (lo < hi) { const m = (lo + hi) >> 1; if (P[m][0] < t - 0.001) lo = m + 1; else hi = m; } return lo; }
   // Por dónde va: línea que avanza entre una nota y la siguiente del mismo sistema, y las notas que suenan.
+  // Cada voz dice dónde va (su última nota y hacia la siguiente); manda lo que dice la mayoría: en una escaneada alguna
+  // voz mal leída se adelanta o se retrasa, y la línea no debe saltar con ella.
   function showNow(t) {
     const P = score.pts;
     if (!P.length) return;
-    let i = firstAt(t + 0.002) - 1;
-    if (i < 0) i = 0;
-    const a = P[i], sy = score.sistemas[a[5]];
+    const votes = [];
+    score.pv.forEach((L) => {
+      let lo = 0, hi = L.length;
+      while (lo < hi) { const m = (lo + hi) >> 1; if (L[m][0] <= t + 0.002) lo = m + 1; else hi = m; }
+      const a = L[lo - 1];
+      if (!a || t - a[1] > score.porCompas) return; // esta voz calla ahora
+      let b = null;
+      for (let j = lo; j < L.length && j < lo + 8; j++) if (L[j][0] > a[0] + 0.001) { b = L[j]; break; }
+      const x = b && b[5] === a[5] ? a[2] + (b[2] - a[2]) * Math.max(0, Math.min(1, (t - a[0]) / (b[0] - a[0]))) : a[2];
+      votes.push([a[5], x]);
+    });
+    if (!votes.length) return;
+    const cnt = {};
+    votes.forEach((v) => { cnt[v[0]] = (cnt[v[0]] || 0) + 1; });
+    const sys = +Object.keys(cnt).sort((p, q) => cnt[q] - cnt[p])[0], sy = score.sistemas[sys];
     if (!sy) return;
-    let b = null;
-    for (let j = i + 1; j < P.length && j < i + 400; j++) if (P[j][0] > a[0] + 0.001) { b = P[j]; break; }
-    let x = a[2];
-    if (b && b[5] === a[5] && b[0] > a[0]) x = a[2] + (b[2] - a[2]) * Math.max(0, Math.min(1, (t - a[0]) / (b[0] - a[0])));
-    const dots = [];
-    for (let j = i; j >= 0 && P[j][0] > t - score.maxDur - 0.01 && dots.length < 40; j--) { const n = P[j]; if (n[0] <= t + 0.002 && n[1] > t && est[n[6]] && est[n[6]].oir) dots.push([n[2], n[3], n[4]]); }
+    const xs = votes.filter((v) => v[0] === sys).map((v) => v[1]).sort((p, q) => p - q), x = xs[xs.length >> 1];
+    // Notas que suenan, solo las del sistema de la línea y cerca de ella.
+    const dots = [], i = firstAt(t + 0.002) - 1;
+    for (let j = i; j >= 0 && P[j][0] > t - score.maxDur - 0.01 && dots.length < 40; j--) { const n = P[j]; if (n[0] <= t + 0.002 && n[1] > t && n[5] === sys && Math.abs(n[2] - x) < 0.12 && est[n[6]] && est[n[6]].oir) dots.push([n[2], n[3], n[4]]); }
     o.marks({ line: { pg: sy[0], x, y0: sy[1], y1: sy[2] }, dots });
   }
   // Parado: dónde empezará (línea azul en la primera nota del compás elegido).
@@ -205,12 +218,13 @@ export function playerPanel(view, o) {
     const t = score.tempo || {};
     const tempoTxt = t.origen === 'metrónomo' ? 'según la partitura' : t.origen === 'palabra' ? '«' + t.texto.slice(0, 30) + '»' : 'la partitura no lo indica';
     posEl = h('b', { class: 'ppos', text: esperando ? 'Esperando…' : 'Compás ' + (playing ? Math.max(score.uno, compasDe(writtenNow)) : desde) });
-    playBtn = h('button', { class: 'main', click: () => (playing || esperando ? stop(true) : play()) }, playing || esperando ? '❚❚ Pausa' : '▶ Tocar');
-    const top = h('div', { class: 'prow' }, playBtn, h('button', { click: () => { stop(); desde = score.uno; draw(); showStart(); } }, '■ Parar'), posEl,
+    const corto = !abierto && (window.innerWidth || 1000) < 600;
+    playBtn = h('button', { class: 'main', 'aria-label': playing || esperando ? 'Pausa' : 'Tocar', click: () => (playing || esperando ? stop(true) : play()) }, corto ? (playing || esperando ? '❚❚' : '▶') : playing || esperando ? '❚❚ Pausa' : '▶ Tocar');
+    const top = h('div', { class: 'prow' + (corto ? ' corto' : '') }, playBtn, h('button', { 'aria-label': 'Parar', click: () => { stop(); desde = score.uno; draw(); showStart(); } }, corto ? '■' : '■ Parar'), posEl,
       h('span', { class: 'grow' }),
-      !abierto ? h('button', { click: () => { abierto = true; draw(); } }, 'Opciones ▴') : playing ? h('button', { click: () => { abierto = false; draw(); } }, 'Menos ▾') : null,
-      h('button', { click: o.close }, 'Cerrar'));
-    const read = leyendo ? h('p', { class: 'pnota pread', text: readTxt() }) : null;
+      !abierto ? h('button', { 'aria-label': 'Opciones', click: () => { abierto = true; draw(); } }, corto ? '▴' : 'Opciones ▴') : playing ? h('button', { click: () => { abierto = false; draw(); } }, 'Menos ▾') : null,
+      h('button', { 'aria-label': 'Cerrar', click: o.close }, corto ? '✕' : 'Cerrar'));
+    const read = leyendo ? h('p', { class: 'pnota pread' + (corto ? ' corto' : ''), text: readTxt() }) : null;
     if (!abierto) { clear(box).appendChild(h('div', null, top, read)); resized(); return; }
     const voces = h('div', { class: 'prow voces' });
     score.voces.forEach((v, i) => {

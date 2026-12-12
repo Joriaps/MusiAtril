@@ -1,6 +1,7 @@
 // Obra larga en el reproductor (versión web): cuánto tarda en poder sonar, si la música se corta mientras se lee el
 // resto y cuánta memoria usa. Uso: [THROTTLE=4] [PLAY=60] [REOPEN=1] node test/longplay.mjs partitura.pdf
 // THROTTLE simula un iPad más lento (CPU x veces más lenta). REOPEN: cierra a medias y vuelve a abrir.
+// MOBILE=1: pantalla de móvil. SHOTS=carpeta: una captura cada 10 s mientras suena (no se suben: partituras con derechos).
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
@@ -10,7 +11,7 @@ import puppeteer from 'puppeteer-core';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const file = process.argv[2];
 if (!file || !fs.existsSync(file)) { console.error('Uso: node test/longplay.mjs partitura.pdf'); process.exit(1); }
-const THROTTLE = +process.env.THROTTLE || 1, PLAY = +process.env.PLAY || 60, REOPEN = !!process.env.REOPEN;
+const SHOTS = process.env.SHOTS, MOBILE = !!process.env.MOBILE, THROTTLE = +process.env.THROTTLE || 1, PLAY = +process.env.PLAY || 60, REOPEN = !!process.env.REOPEN;
 const chrome = ['C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'].find(fs.existsSync);
 const DOCS = path.join(root, 'docs');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png' };
@@ -27,7 +28,8 @@ const browser = await puppeteer.launch({ executablePath: chrome, headless: true,
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 try {
   const page = await browser.newPage();
-  await page.setViewport({ width: 1024, height: 1366, deviceScaleFactor: 1, hasTouch: true });
+  await page.setViewport(MOBILE ? { width: 390, height: 844, deviceScaleFactor: 2, hasTouch: true, isMobile: true } : { width: 1024, height: 1366, deviceScaleFactor: 1, hasTouch: true });
+  if (SHOTS) fs.mkdirSync(SHOTS, { recursive: true });
   const errs = [];
   page.on('pageerror', (e) => errs.push(String(e.stack || e)));
   // Notas que llegan tarde: se programan para un momento que ya ha pasado (se oiría un corte).
@@ -59,7 +61,7 @@ try {
   await text('Velocidad', 30 * 60000);
   console.log('se puede tocar a los', ((Date.now() - t0) / 1000).toFixed(1), 's ·', (await state()).read);
   await click('▶ Tocar');
-  for (let s = 10; s <= PLAY; s += 10) { await sleep(10000); const st = await state(); console.log(String(s).padStart(4) + ' s', st.pos.padEnd(12), '· notas', st.n, '· tarde', st.late, '(peor ' + st.worst.toFixed(2) + ' s) · memoria', st.mem, 'MB ·', st.read.replace('Leyendo el resto de la partitura: ', '')); }
+  for (let s = 10; s <= PLAY; s += 10) { await sleep(10000); const st = await state(); if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'suena-' + s + '.png') }); console.log(String(s).padStart(4) + ' s', st.pos.padEnd(12), '· notas', st.n, '· tarde', st.late, '(peor ' + st.worst.toFixed(2) + ' s) · memoria', st.mem, 'MB ·', st.read.replace('Leyendo el resto de la partitura: ', '')); }
   if (REOPEN) {
     await click('Cerrar', '.player button'); await sleep(500);
     t0 = Date.now(); await open(); await text('Velocidad', 30 * 60000);

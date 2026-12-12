@@ -9,6 +9,7 @@ self.onmessage = (e) => {
   try {
     if (d.type === 'page') {
       const img = d.raw ? fromImage(d.raw) : d.gray || null;
+      if (img) img.place = d.place;
       As.push(analysePage(img || BLANK)); // sin imagen: página vacía (así los números de página cuadran)
       self.postMessage({ id: d.id });
     } else if (d.type === 'score') {
