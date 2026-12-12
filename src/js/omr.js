@@ -265,6 +265,22 @@ export function attachStems(heads, verts, staves, cl) {
     }
     return best;
   };
+  // Acordes: las cabezas de más del acorde están a lo largo de la misma plica, no en su extremo; se unen a la plica de la
+  // cabeza vecina (misma columna) si quedan dentro de ella. No las esquinas de barra (tinta horizontal larga).
+  heads.forEach((h) => {
+    if (h.up || h.dn || h.kind !== 'hueca') return; // solo blancas: con negras, unirlas empeoraba otras obras
+    const sp = staves[h.staff].sp;
+    if (sp < 14) return; // escaneos de muy poca resolución: puntos y ligaduras parecen cabezas
+    const g = heads.find((o) => o !== h && !o.chord && o.staff === h.staff && (o.up || o.dn) && Math.abs(o.x - h.x) < sp * 0.5 && o.kind === h.kind);
+    if (!g) return;
+    const v = g.up || g.dn;
+    // (hacia donde va la plica y a menos de una octava: las letras de la canción, debajo, no son del acorde)
+    const side = g.up ? g.y - h.y : h.y - g.y;
+    if (h.step < -4 || h.step > 11 || g.step < -4 || g.step > 11) return; // dentro del pentagrama o casi (no la letra)
+    const tip = g.up ? v.y0 : v.y1;
+    if (Math.abs(h.y - tip) < sp * 1.5) return; // en la punta de la plica: la plica sigue más allá de la última nota de un acorde
+    if (side > sp * 0.3 && side < sp * 3.7 && h.y >= v.y0 - sp * 0.5 && h.y <= v.y1 + sp * 0.5 && hrun(h) < 2) { if (g.up) h.up = v; else h.dn = v; h.chord = true; }
+  });
   const base = new Map();
   heads.forEach((h) => { if (h.up) { if (!base.has(h.up)) base.set(h.up, []); base.get(h.up).push(h); } });
   heads.forEach((h) => {

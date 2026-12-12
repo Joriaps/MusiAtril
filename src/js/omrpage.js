@@ -92,7 +92,10 @@ export function analysePage(img) {
   // Cabeza con plica arriba y abajo (dos voces en la misma nota): cada plica lleva sus barras.
   heads.forEach((h) => { h.beams = countBeams(cl, h, st[h.staff].sp, bin, st[h.staff], met.line); if (h.up && h.dn) h.beamsDn = countBeams(cl, h, st[h.staff].sp, bin, st[h.staff], met.line, true); });
   const sm = findSmall(cl, cc, st, heads, verts), inMusic = (o) => o.x > hdr[o.staff].end + st[o.staff].sp * 0.2; // nada antes de clave, armadura y compás
-  const dots = sm.dots.filter(inMusic), rests = sm.rests.filter(inMusic);
+  // Un «silencio» en la columna de un acorde, entre sus cabezas, o pegado a una blanca o redonda, es una cabeza mal
+  // leída (pasa con la del medio de un acorde).
+  const inChord = (r) => { const s = st[r.staff], col = heads.filter((h) => h.staff === r.staff && !h.fake && Math.abs(h.x - r.x) < s.sp * 1.2); if (col.some((h) => h.kind === 'hueca' && Math.abs(h.x - r.x) < s.sp * 0.8 && Math.abs(h.y - r.y) < s.sp * 2)) return true; if (col.length < 2) return false; const ys = col.map((h) => h.y); return r.y > Math.min.apply(null, ys) - s.sp * 0.3 && r.y < Math.max.apply(null, ys) + s.sp * 0.3; };
+  const dots = sm.dots.filter(inMusic), rests = sm.rests.filter((r) => inMusic(r) && !(r.y !== undefined && inChord(r)));
   const groups0 = groupSystems2(cl, st, verts, heads);
   // Sin clave a la vista, o el pentagrama se ve empezar mucho más tarde que los demás (lo leído al principio no es la
   // clave): la de la misma voz en otro sistema igual de la página o, si no, la que se repite cada tantos pentagramas.
