@@ -308,7 +308,7 @@ function analyse(pages, opts = {}) {
           if (!n) n = Math.max(0, ...G.filter((g) => FLAG[g.c] && Math.abs(g.x - stem.x) < sp * 0.8 && Math.abs(g.y - tip) < sp * 3).map((g) => FLAG[g.c]));
           return 1 / Math.pow(2, Math.min(n, 4));
         };
-        const dots = G.filter((g) => g.c === 0x2E && g.x > h.x + h.w * 0.8 && g.x < h.x + h.w + sp * 2.2 && Math.abs(g.y - h.y) < sp * 0.6 && dotOwner(g) === h).reduce((cols, g) => (cols.some((x) => Math.abs(x - g.x) < sp * 0.4) ? cols : cols.concat([g.x])), []).length; // doble puntillo = dos columnas
+        const dots = G.filter((g) => g.c === 0x2E && g.x > h.x + h.w * 0.8 && g.x < h.x + h.w + sp * 2.2 && Math.abs(g.y - h.y) < sp * (g.font === 'omr' ? 0.75 : 0.6) && dotOwner(g) === h).reduce((cols, g) => (cols.some((x) => Math.abs(x - g.x) < sp * 0.4) ? cols : cols.concat([g.x])), []).length; // doble puntillo = dos columnas
         const acc = G.filter((g) => ACC[g.c] !== undefined && !g.keysig && g.x < h.x && h.x - g.x < sp * 3.5 && Math.abs(g.y - h.y) < sp * 0.35).pop();
         const bar = bars.filter((b) => b < h.x).length;
         const mk = (stem, isUp) => { let q = dur(stem, isUp); if (dots) q *= dots === 1 ? 1.5 : 1.75; return { x: h.x, clap: h.c === CLAP, d, step, q, up: isUp, sx: stem ? stem.x : null, sy0: stem ? stem.y0 : 0, sy1: stem ? stem.y1 : 0, acc: acc ? ACC[acc.c] : null, bar, y: h.y }; };
@@ -353,7 +353,11 @@ function analyse(pages, opts = {}) {
       // Voces. Con plicas hacia los dos lados a la vez hay dos voces: arriba la primera, abajo la segunda.
       const near = (x1, x2) => Math.abs(x1 - x2) < sp * 1.7;
       const opp = notes.filter((n) => n.sx !== null && notes.some((m) => m.sx !== null && m.up !== n.up && near(m.x, n.x))).length;
-      const two = opp > notes.length * 0.15;
+      // También hay dos voces si una nota larga sin plica (redonda) suena a la vez que un silencio o que otra nota con
+      // plica que no es de su acorde: en una sola voz irían una detrás de otra.
+      const loose = notes.filter((n) => n.sx === null && n.q >= 2);
+      const clash = loose.filter((n) => rests.some((r) => Math.abs(r.x - n.x) < sp * 1.1) || notes.some((m) => m.sx !== null && Math.abs(m.x - n.x) < sp * 0.5)).length;
+      const two = opp > notes.length * 0.15 || clash >= 2 || (clash > 0 && clash >= loose.length * 0.5);
       const ids = two ? [kk + 'a', kk + 'b'] : [kk + 'a'];
       ids.forEach((id) => { voices[id] = voices[id] || []; timeOf[id] = sysStart; });
       // Grupos: notas de la misma plica (acorde) o, sin plica, en la misma columna.
@@ -367,6 +371,12 @@ function analyse(pages, opts = {}) {
         if (!two) { add(0, g.x, q, s2); return; }
         const other = groups.some((o) => o !== g && o.sx !== null && g.sx !== null && o.up !== g.up && near(o.x, g.x));
         if (g.sx !== null && other) { add(g.up ? 0 : 1, g.x, q, [g.up ? s2[0] : s2[s2.length - 1]]); return; }
+        // Redonda (o acorde de redondas) junto a un silencio o a una nota con plica: va entera a la otra voz.
+        if (g.sx === null) {
+          const r = rests.find((r) => Math.abs(r.x - g.x) < sp * 1.1), m = groups.find((o) => o.sx !== null && Math.abs(o.x - g.x) < sp * 0.5);
+          if (m) { add(m.up ? 1 : 0, g.x, q, s2); return; }
+          if (r && s2.length >= 2) { add(r.pos > 0 ? 1 : 0, g.x, q, s2); return; }
+        }
         if (s2.length >= 2) { add(0, g.x, q, [s2[0]]); add(1, g.x, q, [s2[s2.length - 1]]); return; }
         if (g.sx === null) { const r = rests.find((r) => near(r.x, g.x)); if (r) add(r.pos > 0 ? 1 : 0, g.x, q, s2); else amb.push({ x: g.x, q, ns: s2, pref: -1 }); return; }
         // Una sola nota con plica y nadie al lado: en un unísono escrito con una sola plica cantan las dos voces.
@@ -558,7 +568,7 @@ export function analyseAll(pages, opts = {}) {
 }
 
 // Versión del lector: si cambia, se vuelven a leer las partituras guardadas.
-export const VERSION = 13;
+export const VERSION = 14;
 
 // Nombres de las voces a partir del nombre de cada pentagrama (S., A., Veu 1, Piano…).
 const ABBR = [[/^(s|sop|soprano|soprani|tiples?)\.?$/i, 'Soprano'], [/^(a|c|alt|alto|contralt|contralto)\.?$/i, 'Contralto'], [/^(t|ten|tenor|tenore)\.?$/i, 'Tenor'], [/^(b|bs|bajo|baix|bass|basso|bar)\.?$/i, 'Bajo'], [/^(p|pno|piano)\.?$/i, 'Piano']];

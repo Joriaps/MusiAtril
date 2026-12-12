@@ -1,6 +1,6 @@
 // Convierte lo que ve el lector óptico en la estructura de página del lector digital (music.js),
 // con los pentagramas «enderezados»: cada símbolo se mide respecto a las líneas de su pentagrama en su columna.
-import { binarize, staffMetrics, findStaves, removeStaffLines, findVerticals, findHeads, attachStems, countBeams, components, staffHeader2, keyByPattern, findSmall, groupSystems, groupSystems2, findAccidentals, findArcs, findTies, readTimeBottom } from './omr.js';
+import { binarize, staffMetrics, findStaves, removeStaffLines, findVerticals, findHeads, attachStems, countBeams, components, staffHeader2, keyByPattern, findSmall, groupSystems, groupSystems2, findAccidentals, findArcs, findTies, readTimeBottom, clefTemplate, findClefChanges } from './omr.js';
 
 const KEYPOS = { G: { s: [0, 3, -1, 2, 5, 1, 4], f: [4, 1, 5, 2, 6, 3, 7] }, F: { s: [2, 5, 1, 4, 7, 3, 6], f: [6, 3, 7, 4, 8, 5, 9] }, C: { s: [1, 4, 0, 3, 6, 2, 5], f: [5, 2, 6, 3, 7, 4, 8] } };
 const CLEFC = { G: 0x26, F: 0x3F, C: 0x42, G8: 0x56 };
@@ -65,8 +65,14 @@ export function analysePage(img) {
       if (t2 && Math.abs(t2.x0 - N.tsBox.x0) < s.sp * 1.5) Object.assign(H, head(s, H.h, t2));
     });
   });
+  // Cambios de clave dentro del pentagrama, comparando con las claves de sol y de fa del principio de la página.
+  const T = [];
+  hdr.forEach((H, i) => { const d = H.h.dbg; if (!H.none && (H.clef === 'G' || H.clef === 'F') && d.ce - d.cs > st[i].sp && d.hi - d.lo > st[i].sp * 2 && T.filter((t) => t.clef === H.clef).length < 2) { const t = clefTemplate(cl, cc, st[i], d, H.clef); if (t) T.push(t); } });
+  const clefs = findClefChanges(cl, cc, st, hdr.map((h) => h.end), T);
+  // Lo que cae dentro de una de esas claves (y de los puntos de la de fa) no es nota, silencio ni alteración.
+  const inClef = (o) => clefs.some((c) => { const sp = st[c.staff].sp; return c.staff === o.staff && o.x > c.x - sp * 0.3 && o.x < c.x1 + sp * (c.clef === 'F' ? 1.1 : 0.3) && (o.y === undefined || (o.y > c.y0 - sp * 0.5 && o.y < c.y1 + sp * 0.5)); });
   // Alteraciones delante de las notas: se reconocen y se borran antes de buscar cabezas.
-  const accs = findAccidentals(cl, cc, st, hdr.map((h) => h.end));
+  const accs = findAccidentals(cl, cc, st, hdr.map((h) => h.end)).filter((a) => !inClef(a));
   const verts = findVerticals(cl, met);
   let heads = attachStems(findHeads(cl, met, st, bin), verts, st, cl);
   hdr.forEach((hd, i) => {
@@ -81,17 +87,22 @@ export function analysePage(img) {
       if (c) { hd.end = c.x1 + sp * 0.3; hd.time = true; }
     }
   });
-  heads = heads.filter((h) => h.x > hdr[h.staff].end + st[h.staff].sp * 0.3);
+  heads = heads.filter((h) => h.x > hdr[h.staff].end + st[h.staff].sp * 0.3 && !inClef(h));
+  // Líneas adicionales: todas las que hay entre el pentagrama y la nota (una sola no basta: la de otra nota de la columna).
   const ledger = (h) => {
-    const s = st[h.staff], sp = s.sp, y = Math.round(h.step < 0 ? s.lineY(0, h.x) - sp : s.lineY(4, h.x) + sp);
-    let n = 0, tot = 0;
-    for (let x = Math.round(h.x - sp * 0.8); x <= Math.round(h.x + sp * 0.8); x++) { tot++; for (let d = -2; d <= 2; d++) if (bin.b[(y + d) * bin.w + x]) { n++; break; } }
-    return n / tot > 0.75;
+    const s = st[h.staff], sp = s.sp, n = h.step < 0 ? Math.floor(-h.step / 2) : Math.floor((h.step - 8) / 2);
+    for (let k = 1; k <= Math.max(1, n); k++) {
+      const y = Math.round(h.step < 0 ? s.lineY(0, h.x) - sp * k : s.lineY(4, h.x) + sp * k);
+      let m = 0, tot = 0;
+      for (let x = Math.round(h.x - sp * 0.8); x <= Math.round(h.x + sp * 0.8); x++) { tot++; for (let d = -2; d <= 2; d++) if (bin.b[(y + d) * bin.w + x]) { m++; break; } }
+      if (m / tot <= 0.75) return false;
+    }
+    return true;
   };
   heads = heads.filter((h) => (h.step > -2 && h.step < 10) || ledger(h));
   // Cabeza con plica arriba y abajo (dos voces en la misma nota): cada plica lleva sus barras.
   heads.forEach((h) => { h.beams = countBeams(cl, h, st[h.staff].sp, bin, st[h.staff], met.line); if (h.up && h.dn) h.beamsDn = countBeams(cl, h, st[h.staff].sp, bin, st[h.staff], met.line, true); });
-  const sm = findSmall(cl, cc, st, heads, verts), inMusic = (o) => o.x > hdr[o.staff].end + st[o.staff].sp * 0.2; // nada antes de clave, armadura y compás
+  const sm = findSmall(cl, cc, st, heads, verts), inMusic = (o) => o.x > hdr[o.staff].end + st[o.staff].sp * 0.2 && !inClef(o); // nada antes de clave, armadura y compás
   // Un «silencio» en la columna de un acorde, entre sus cabezas, o pegado a una blanca o redonda, es una cabeza mal
   // leída (pasa con la del medio de un acorde).
   const inChord = (r) => { const s = st[r.staff], col = heads.filter((h) => h.staff === r.staff && !h.fake && Math.abs(h.x - r.x) < s.sp * 1.2); if (col.some((h) => h.kind === 'hueca' && Math.abs(h.x - r.x) < s.sp * 0.8 && Math.abs(h.y - r.y) < s.sp * 2)) return true; if (col.length < 2) return false; const ys = col.map((h) => h.y); return r.y > Math.min.apply(null, ys) - s.sp * 0.3 && r.y < Math.max.apply(null, ys) + s.sp * 0.3; };
@@ -122,10 +133,18 @@ export function analysePage(img) {
     // Para cada par de pentagramas que abarca: la punta de la llave, en el hueco entre ellos, sale hacia la izquierda.
     for (let i = 0; i + 1 < st.length; i++) {
       const p = st[i], q = st[i + 1];
-      if (c.x1 > p.x0 + sp * 0.6 || c.y0 > p.lineY(0, c.x1) + sp || c.y1 < q.lineY(4, c.x1) - sp) continue;
+      // (las líneas del pentagrama pueden empezar ya sobre la llave: se ven empezar algo antes de la línea del sistema)
+      if (c.x1 > p.x0 + sp * 1.5 || c.x0 > p.x0 + sp * 0.3 || c.y0 > p.lineY(0, c.x1) + sp || c.y1 < q.lineY(4, c.x1) - sp) continue;
       const yp = (p.lineY(0, c.x1) + p.lineY(4, c.x1)) / 2, yq = (q.lineY(0, c.x1) + q.lineY(4, c.x1)) / 2, g = (p.lineY(4, c.x1) + q.lineY(0, c.x1)) / 2;
       const lp = left(yp), lq = left(yq), lg = left(g);
-      if (lp !== null && lq !== null && lg !== null && lg < Math.min(lp, lq) - sp * 0.3 && piano.indexOf(i) < 0) piano.push(i, i + 1);
+      if (lp !== null && lq !== null && lg !== null && lg < Math.min(lp, lq) - sp * 0.3 && piano.indexOf(i) < 0) { piano.push(i, i + 1); continue; }
+      // Llave fina (apenas se curva): su punto más a la izquierda cae en el hueco entre los dos pentagramas, y los
+      // extremos, que se curvan hacia la derecha, quedan más a la derecha que el centro de cada pentagrama.
+      // (un corchete recto tiene la misma x de arriba abajo)
+      const tip = []; for (let y = c.y0; y <= c.y1; y++) { const l = left(y); if (l !== null && l <= c.x0 + 1) tip.push(y); }
+      if (!tip.length || lp === null || lq === null || piano.indexOf(i) >= 0) continue;
+      const ty = (tip[0] + tip[tip.length - 1]) / 2, e0 = left(c.y0 + (c.y1 - c.y0) * 0.08), e1 = left(c.y1 - (c.y1 - c.y0) * 0.08);
+      if (Math.abs(ty - g) < sp && tip[tip.length - 1] - tip[0] < sp * 2 && Math.min(lp, lq) >= c.x0 + sp * 0.08 && e0 !== null && e1 !== null && Math.min(e0, e1) >= c.x0 + sp * 0.2) piano.push(i, i + 1);
     }
   });
   // Piano sin llave reconocida (o con corchete recto): los dos pentagramas de abajo de un sistema de 3 o más, si sus
@@ -151,7 +170,7 @@ export function analysePage(img) {
   if (period >= 4) st.forEach((q, i) => { if (highAsAlto(i) && cf(i) === 'G' && cf(i - 1) === 'G' && cf(i - 2) === 'G' && cf(i + 1) === 'F' && (i < 3 || cf(i - 3) === 'F') && piano.indexOf(i) < 0 && piano.indexOf(i - 1) < 0) hdr[i].clef = 'G8'; });
   // Pentagramas por sistema según las claves, si su patrón no es todo igual (sol, sol, sol con 8, fa…).
   const sysPeriod = period && new Set(hdr.slice(0, period).map((h) => h.clef)).size > 1 ? period : 0;
-  return { st, hdr, accs, verts, heads, dots, rests, groups0, piano, arcs, sysPeriod, w: img.w, h: img.h, place: img.place };
+  return { st, hdr, clefs, accs, verts, heads, dots, rests, groups0, piano, arcs, sysPeriod, w: img.w, h: img.h, place: img.place };
 }
 // Caja de la página en coordenadas de la imagen (y virtual = −fila), contando el margen alrededor del escaneo.
 function pageBox(A) {
@@ -206,6 +225,8 @@ export function buildPage(A, keyVote, flips, sysSize) {
     const P = KEYPOS[h.clef === 'G8' ? 'G' : h.clef] || KEYPOS.G;
     for (let k = 0; k < Math.abs(key); k++) G(key > 0 ? 0x23 : 0x62, cx + sp * (2.6 + k), V0[i] - (key > 0 ? P.s : P.f)[k] * sp / 2, i, sp * 0.6);
   });
+  // Cambios de clave: desde ahí, las notas de ese pentagrama se leen con la nueva.
+  (A.clefs || []).forEach((c) => G(CLEFC[c.clef], c.x, V0[c.staff] - st[c.staff].sp * 2, c.staff, c.x1 - c.x));
   vst.forEach((v, i) => { v.tag = 'clave ' + hdr[i].clef; });
   let groups = A.groups0;
   if (sysSize > 1) groups = [].concat(...groups.map((g) => (g.length > sysSize && g.length % sysSize === 0 ? Array.from({ length: g.length / sysSize }, (_, k) => g.slice(k * sysSize, (k + 1) * sysSize)) : [g])));

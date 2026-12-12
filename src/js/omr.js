@@ -179,6 +179,9 @@ export function findHeads(cl, met, staves, bin) {
       const t = k / 24 * Math.PI * 2, ex = Math.cos(t) * rx * sp, ey = Math.sin(t) * ry * sp, rot = -0.35;
       return [ex * Math.cos(rot) - ey * Math.sin(rot), ex * Math.sin(rot) + ey * Math.cos(rot)];
     }));
+    // Redonda ancha (de agujero grande): óvalo más ancho y sin inclinar.
+    const WIDE = [[0.74, 0.44], [0.82, 0.48]].map(([rx, ry]) => Array.from({ length: 24 }, (_, k) => { const t = k / 24 * Math.PI * 2; return [Math.cos(t) * rx * sp, Math.sin(t) * ry * sp]; }));
+    const wideOf = (I, x, y) => Math.max(...WIDE.map((R) => R.filter(([dx, dy]) => { const px = Math.round(x + dx), py = Math.round(y + dy); return I(px - 1, py - 1, px + 2, py + 2) > 0.2; }).length / 24));
     const ringOf = (I, x, y, need) => { // fracción del contorno con tinta (el mejor de los tres tamaños); corta si ya no llega
       let best = 0;
       for (const R of RINGS) {
@@ -209,6 +212,9 @@ export function findHeads(cl, met, staves, bin) {
             if (inner > 0.8 && full > 0.7) { kind = 'llena'; score = full + ring; }
             else if (inner < 0.7 && (full > 0.42 || (ring >= 0.85 && inner < 0.35))) { kind = 'hueca'; score = ring + (1 - inner) * 0.5; }
             if (kind) var innerInk = inner;
+          } else if (ring >= 0.6 && full < 0.7 && !(sideL > 0.6 && sideR > 0.6)) {
+            const inner = ink(x - hw * 0.32, y - hh * 0.35, x + hw * 0.32, y + hh * 0.35), wr = inner < 0.1 ? wideOf(inkB || ink, x, y) : 0; // (con las líneas: se borran justo donde la redonda las toca)
+            if (wr >= 0.9) { kind = 'hueca'; score = wr + (1 - inner) * 0.5 - 0.1; var innerInk = inner; }
           }
         }
         // 3) Blanca de trazo fino: en la imagen original el óvalo está entero; el centro, sin contar las líneas, es blanco.
@@ -244,8 +250,11 @@ export function attachStems(heads, verts, staves, cl) {
   const inkC = cl && true ? integral(cl) : null;
   heads.forEach((h) => {
     const sp = staves[h.staff].sp;
-    const up = verts.filter((v) => v.x - h.x > sp * 0.25 && v.x - h.x < sp * 1.0 && Math.abs(v.y1 - h.y) < sp * 1.0 && h.y - v.y0 > sp * 1.5);
-    const dn = verts.filter((v) => h.x - v.x > sp * 0.25 && h.x - v.x < sp * 1.0 && Math.abs(v.y0 - h.y) < sp * 1.0 && v.y1 - h.y > sp * 1.5);
+    // El borde de dos redondas apiladas también es un trazo vertical: si en la otra punta hay otra cabeza hueca pegada
+    // a ese trazo, no es plica (una plica de verdad sigue más allá de la última cabeza del acorde).
+    const edge = (v, top) => h.kind === 'hueca' && heads.some((g) => g !== h && g.staff === h.staff && g.kind === 'hueca' && Math.abs(Math.abs(g.x - v.x) - sp * 0.6) < sp * 0.4 && (top ? g.y - v.y0 : v.y1 - g.y) > 0 && (top ? g.y - v.y0 : v.y1 - g.y) < sp * 0.8);
+    const up = verts.filter((v) => v.x - h.x > sp * 0.25 && v.x - h.x < sp * 1.0 && Math.abs(v.y1 - h.y) < sp * 1.0 && h.y - v.y0 > sp * 1.5 && !edge(v, true));
+    const dn = verts.filter((v) => h.x - v.x > sp * 0.25 && h.x - v.x < sp * 1.0 && Math.abs(v.y0 - h.y) < sp * 1.0 && v.y1 - h.y > sp * 1.5 && !edge(v, false));
     h.up = up.sort((a, b) => Math.abs(a.y1 - h.y) - Math.abs(b.y1 - h.y))[0] || null;
     h.dn = dn.sort((a, b) => Math.abs(a.y0 - h.y) - Math.abs(b.y0 - h.y))[0] || null;
   });
@@ -301,7 +310,29 @@ export function attachStems(heads, verts, staves, cl) {
   if (inkC) heads.forEach((h) => {
     if (h.kind !== 'hueca' || h.up || h.dn) return;
     const sp = staves[h.staff].sp, a = inkC(h.x - sp * 0.3, h.y - sp * 1.05, h.x + sp * 0.3, h.y - sp * 0.62), b = inkC(h.x - sp * 0.3, h.y + sp * 0.62, h.x + sp * 0.3, h.y + sp * 1.05);
-    if (a > 0.2 || b > 0.2) h.fake = true;
+    // (salvo un punto suelto: el del calderón encima de la redonda, o un picado)
+    const dot = (y0, y1) => {
+      let bx = -1, by = -1;
+      for (let y = Math.round(y0); y <= y1 && bx < 0; y++) for (let x = Math.round(h.x - sp * 0.3); x <= h.x + sp * 0.3; x++) if (cl.b[y * cl.w + x]) { bx = x; by = y; break; }
+      if (bx < 0) return true;
+      let u = by, d = by, l = bx, r = bx;
+      while (u > 0 && cl.b[(u - 1) * cl.w + bx]) u--; while (cl.b[(d + 1) * cl.w + bx]) d++;
+      const my = Math.round((u + d) / 2); while (l > 0 && cl.b[my * cl.w + l - 1]) l--; while (cl.b[my * cl.w + r + 1]) r++;
+      const cx = Math.round((l + r) / 2); u = my; d = my; while (u > 0 && cl.b[(u - 1) * cl.w + cx]) u--; while (cl.b[(d + 1) * cl.w + cx]) d++;
+      if (!(d - u < sp * 0.8 && r - l < sp * 0.8 && h.y - d > sp * 0.45)) return false;
+      // y encima, el arco del calderón: un trazo horizontal de casi un espacio o más.
+      for (let y = Math.round(u - sp * 1.4); y < u - 1; y++) { let run = 0; for (let x = Math.round(h.x - sp * 1.3); x <= h.x + sp * 1.3; x++) { if (cl.b[y * cl.w + x]) { if (++run > sp * 0.9) return true; } else run = 0; } }
+      return false; 
+    };
+    if ((a > 0.2 && !(cl && dot(h.y - sp * 1.05, h.y - sp * 0.62))) || b > 0.2) h.fake = true;
+  });
+  // Arco del calderón (grueso en el centro): parece una negra sin plica, pero sus puntas bajan a los dos lados y
+  // debajo del centro queda blanco hasta el punto.
+  if (inkC) heads.forEach((h) => {
+    if (h.kind !== 'llena' || h.up || h.dn) return;
+    const sp = staves[h.staff].sp, box = (x0, y0, x1, y1) => inkC(h.x + x0 * sp, h.y + y0 * sp, h.x + x1 * sp, h.y + y1 * sp);
+    const L = box(-1.6, 0.3, -0.6, 0.75), R = box(0.6, 0.3, 1.6, 0.75), U = box(-0.2, 0.45, 0.2, 0.7);
+    if (L > 0.08 && R > 0.08 && U < 0.05) h.fake = true;
   });
   // Rectángulo plano (silencio de redonda o de blanca), no óvalo: no es cabeza.
   if (cl) { const I = integral(cl); heads.forEach((h) => {
@@ -327,7 +358,8 @@ export function attachStems(heads, verts, staves, cl) {
   });
   heads = heads.filter((h) => !h.fake);
   // Sin plica, solo dentro del pentagrama o en sus líneas adicionales cercanas (la letra de la canción queda fuera).
-  return heads.filter((h) => h.up || h.dn || (h.step >= -3 && h.step <= 11));
+  // (una redonda puede ir lejos, sobre sus líneas adicionales: se comprueban después)
+  return heads.filter((h) => h.up || h.dn || (h.step >= -3 && h.step <= 11) || (h.kind === 'hueca' && h.step >= -6 && h.step <= 14));
 }
 
 // Formas sueltas (componentes conectados) de la imagen limpia.
@@ -640,7 +672,10 @@ export function findSmall(cl, cc, staves, heads, verts) {
     if (used(c, sp) || c.n < sp * sp * 0.15) return;
     // Silencio de redonda o de blanca: bloque macizo bajo/sobre la línea del centro.
     if (wd > 0.7 && wd < 1.7 && ht > 0.25 && ht < 0.75 && fill > 0.65 && step > 0.5 && step < 7.5) {
-      rests.push({ staff: si, x: c.x0, y: cy, kind: step < 3.2 ? 'W' : 2 });
+      // El de redonda cuelga de una línea; el de blanca se apoya en ella (en dos voces van más arriba o más abajo).
+      const t0 = (c.y0 - s.lineY(0, cx)) / (sp / 2), t1 = (c.y1 - s.lineY(0, cx)) / (sp / 2), off = (v) => Math.abs(v / 2 - Math.round(v / 2)) * 2;
+      const kind = off(t1) + 0.3 < off(t0) ? 2 : off(t0) + 0.3 < off(t1) ? 'W' : step < 3.2 ? 'W' : 2;
+      rests.push({ staff: si, x: c.x0, y: cy, kind });
       return;
     }
     // Silencio de negra: alto (2,3–3,4 espacios; el de corchea mide unos 1,9), estrecho, centrado en el pentagrama.
@@ -718,6 +753,7 @@ export function findAccidentals(cl, cc, staves, headerEnd) {
   });
   // Borrarlas de la imagen limpia.
   erase.forEach((c) => { for (let y = c.y0; y <= c.y1; y++) for (let x = c.x0; x <= c.x1; x++) if (cc.lab[y * w + x] === c.id) b[y * w + x] = 0; });
+  if (erase.length) INTEG.delete(cl); // (la suma de tinta guardada era de antes de borrarlas: las notas se buscaban aún con ellas)
   return out;
 }
 
@@ -884,4 +920,71 @@ export function readTimeBottom(bin, s, g, T) {
   if (yb < 0) return null;
   let narrow = 0; for (let y = yb + 1; y <= Math.min(H - 1, yb + H * 0.4); y++) { const r = run(y); if (r > 0 && r <= 0.7) narrow++; }
   return narrow >= H * 0.12 ? 4 : 2;
+}
+
+// Cambios de clave a mitad de pentagrama (a menudo más pequeñas): formas que se parecen, a escala, a una clave de
+// sol o de fa del principio de la página. Si no, la clave se leía como notas y lo que venía detrás, con la clave equivocada.
+// T: plantillas {clef, b (rejilla), gw, gh, h (alto en espacios), dy (arriba respecto a la línea de arriba, en espacios)}.
+export function clefTemplate(cl, cc, s, d, clef) {
+  const sp = s.sp, zone = zoneOf(cc, s, d.cs - sp, d.ce + sp);
+  const seed = zone.filter((c) => (c.x0 + c.x1) / 2 >= d.cs && (c.x0 + c.x1) / 2 <= d.ce && c.x1 - c.x0 < sp * 4).sort((p, q) => q.n - p.n)[0];
+  if (!seed) return null;
+  const B = boxOf(seed, zone, sp), gw = 10, gh = Math.max(6, Math.min(36, Math.round(gw * (B.y1 - B.y0 + 1) / Math.max(1, B.x1 - B.x0 + 1))));
+  return { clef, gw, gh, b: grid(cl, B.x0, B.y0, B.x1, B.y1, gw, gh), h: (B.y1 - B.y0 + 1) / sp, w: (B.x1 - B.x0 + 1) / sp, dy: (B.y0 - s.lineY(0, B.x0)) / sp };
+}
+const zoneOf = (cc, s, xa, xb) => cc.comps.filter((c) => c.n > s.sp && c.x0 > xa && c.x1 < xb && c.y1 > s.lineY(0, c.x0) - s.sp * 4 && c.y0 < s.lineY(4, c.x0) + s.sp * 4);
+// Una forma con los trozos que caen en su misma franja (al borrar las líneas la clave se parte).
+function boxOf(c, zone, sp) {
+  const B = { x0: c.x0, x1: c.x1, y0: c.y0, y1: c.y1 }, pad = sp * 0.15;
+  zone.forEach((o) => { if (o !== c && o.x0 >= c.x0 - pad && o.x1 <= c.x1 + pad && o.y0 <= c.y1 + sp * 0.3 && o.y1 >= c.y0 - sp * 0.3) { B.x0 = Math.min(B.x0, o.x0); B.x1 = Math.max(B.x1, o.x1); B.y0 = Math.min(B.y0, o.y0); B.y1 = Math.max(B.y1, o.y1); } });
+  return B;
+}
+function grid(cl, x0, y0, x1, y1, gw, gh) {
+  const g = new Float32Array(gw * gh), W = x1 - x0 + 1, H = y1 - y0 + 1;
+  for (let j = 0; j < gh; j++) for (let i = 0; i < gw; i++) {
+    const a = Math.floor(x0 + (i * W) / gw), b = Math.max(a + 1, Math.floor(x0 + ((i + 1) * W) / gw)), c = Math.floor(y0 + (j * H) / gh), e = Math.max(c + 1, Math.floor(y0 + ((j + 1) * H) / gh));
+    let n = 0, t = 0;
+    for (let y = c; y < e; y++) for (let x = a; x < b; x++) { t++; if (x >= 0 && y >= 0 && x < cl.w && y < cl.h && cl.b[y * cl.w + x]) n++; }
+    g[j * gw + i] = t ? n / t : 0;
+  }
+  return g;
+}
+function corr(a, b) {
+  const n = a.length; let ma = 0, mb = 0;
+  for (let i = 0; i < n; i++) { ma += a[i]; mb += b[i]; }
+  ma /= n; mb /= n;
+  let sab = 0, saa = 0, sbb = 0;
+  for (let i = 0; i < n; i++) { const p = a[i] - ma, q = b[i] - mb; sab += p * q; saa += p * p; sbb += q * q; }
+  return saa && sbb ? sab / Math.sqrt(saa * sbb) : 0;
+}
+export function findClefChanges(cl, cc, staves, ends, T) {
+  const out = [];
+  if (!T.length) return out;
+  staves.forEach((s, i) => {
+    const sp = s.sp;
+    const zone = zoneOf(cc, s, ends[i] + sp, s.x1);
+    const seen = [];
+    const inkAt = (x, y) => cl.b[Math.round(y) * cl.w + Math.round(x)];
+    // Un punto: tinta en el centro, nada a 0,5 espacios arriba ni abajo, en una columna a la derecha de la forma.
+    const dot = (B, yy) => { for (let x = B.x1 + 1; x < B.x1 + sp * 0.9; x++) { let n = 0; for (let y = yy - sp * 0.3; y <= yy + sp * 0.3; y++) if (inkAt(x, y)) n++; if (n >= 2 && !inkAt(x, yy - sp * 0.55) && !inkAt(x, yy + sp * 0.55)) return true; } return false; };
+    const dots = (B) => dot(B, s.lineY(0, B.x1) + sp * 0.5) && dot(B, s.lineY(0, B.x1) + sp * 1.5);
+    zone.forEach((c) => {
+      if (c.y1 - c.y0 < sp * 1.8 || c.x1 - c.x0 > sp * 3.5 || c.x1 - c.x0 < sp * 0.8) return;
+      if (seen.some((q) => c.x0 >= q.x0 && c.x1 <= q.x1 && c.y0 >= q.y0 && c.y1 <= q.y1)) return;
+      const B = boxOf(c, zone, sp), top = s.lineY(0, B.x0), bot = s.lineY(4, B.x0), h = (B.y1 - B.y0 + 1) / sp, w = (B.x1 - B.x0 + 1) / sp;
+      let best = null;
+      T.forEach((t) => {
+        const k = h / t.h;
+        if (k < 0.55 || k > 1.15 || Math.abs(w / t.w / k - 1) > 0.3) return;
+        // Donde va cada clave: la de sol sobresale por arriba y por abajo; la de fa empieza en la línea de arriba,
+        // no baja del pentagrama y lleva sus dos puntos a la derecha, a los lados de la cuarta línea.
+        if (t.clef === 'G' && (w < 1.8 || h < 4.5 || B.y0 > top - sp * 0.4 || B.y1 < bot + sp * 0.5)) return;
+        if (t.clef === 'F' && (w < 1.5 || h < 2.2 || h > 3.9 || Math.abs(B.y0 - top) > sp * 0.6 || B.y1 > bot || !dots(B))) return;
+        const sc = corr(t.b, grid(cl, B.x0, B.y0, B.x1, B.y1, t.gw, t.gh));
+        if (!best || sc > best.sc) best = { clef: t.clef, sc, k };
+      });
+      if (best && best.sc > 0.6) { seen.push(B); out.push({ staff: i, clef: best.clef, x: B.x0, x1: B.x1, y0: B.y0, y1: B.y1, sc: best.sc }); }
+    });
+  });
+  return out;
 }
