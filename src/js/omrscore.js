@@ -174,6 +174,29 @@ export function bySystemPattern(As) {
   return { P, fixed, split, g8 };
 }
 
+// Armadura de cada sistema, como un músico: la que marcan sus pentagramas, contrastada con el sistema de antes y
+// el de después (un pentagrama o un sistema mal leído no la cambia; un cambio de número de la obra, que sigue, sí).
+// Lo que casi no se lee (una portada o un texto tomados por pentagramas) no vota: lleva la del sistema de antes.
+// Devuelve, por página, la armadura de cada pentagrama (los que no van en ningún sistema, la de la obra).
+export function keysBySystem(As, key) {
+  const all = [];
+  As.forEach((A, p) => (A.groups0 || []).forEach((g) => {
+    const d = {}; let T = 0;
+    g.forEach((i) => { const k = A.hdr[i] && A.hdr[i].key; if (k && k.score > 0) { d[k.key] = (d[k.key] || 0) + k.score; T += k.score; } });
+    const c = Math.min(1, T); Object.keys(d).forEach((k) => { d[k] *= c / T; }); // (un pentagrama suelto pesa menos)
+    all.push({ p, g, d, ok: T >= 0.3 });
+  }));
+  const seq = all.filter((s) => s.ok), out = As.map((A) => (A.st || []).map(() => key));
+  seq.forEach((s, j) => {
+    const sc = {}, add = (o, w) => { if (o) Object.keys(o.d).forEach((k) => { sc[k] = (sc[k] || 0) + o.d[k] * w; }); };
+    add(s, 1); add(seq[j - 1], 0.6); add(seq[j + 1], 0.6); add(seq[j - 2], 0.3); add(seq[j + 2], 0.3);
+    s.k = +top(sc, (a, b) => sc[b] - sc[a] || (+a === key ? -1 : +b === key ? 1 : 0));
+  });
+  let last = seq.length ? seq[0].k : key;
+  all.forEach((s) => { if (s.ok) last = s.k; s.g.forEach((i) => { out[s.p][i] = last; }); });
+  return out;
+}
+
 export function scoreFromAnalyses(As) {
   const pat = bySystemPattern(As);
   let res = As.map((A) => buildPage(A));
@@ -184,7 +207,8 @@ export function scoreFromAnalyses(As) {
   let sysSize = +(top(sizes, (a, b) => sizes[b] - sizes[a] || b - a) || 0);
   // Si casi no se ven las líneas que unen los sistemas (salen de uno en uno), lo dice la repetición de las claves.
   if (sysSize <= 1) { const per = {}; As.forEach((A) => { if (A.sysPeriod) per[A.sysPeriod] = (per[A.sysPeriod] || 0) + 1; }); const p = +(top(per, (a, b) => per[b] - per[a] || b - a) || 0); if (p > 1) sysSize = p; }
-  res = As.map((A) => buildPage(A, key, null, sysSize));
+  const keys = keysBySystem(As, key);
+  res = As.map((A, p) => buildPage(A, keys[p], null, sysSize));
   const pages = () => res.map((R) => R.page);
   const r1 = analyseAll(pages(), { beats: 4, beatType: 4 }), cnt = {};
   Object.keys(r1.barSum).forEach((k) => { const q = Math.round(r1.barSum[k] * 4) / 4; cnt[q] = (cnt[q] || 0) + 1; });
@@ -208,11 +232,11 @@ export function scoreFromAnalyses(As) {
     let added = 0;
     fixByRhythm(res, r, full).forEach((x) => { if (!flips.has(x)) { flips.add(x); added++; } });
     if (!added) break;
-    res = As.map((A) => buildPage(A, key, flips, sysSize));
+    res = As.map((A, p) => buildPage(A, keys[p], flips, sysSize));
   }
   const s = summarize(pages(), { beats: meter[0], beatType: meter[1] });
   s.escaneada = true;
-  return { s, key, meter, res, flips, pat };
+  return { s, key, keys, meter, res, flips, pat };
 }
 
 // Partitura escaneada entera (pdf.js). onStep(i, n) para ir diciendo por qué página va.

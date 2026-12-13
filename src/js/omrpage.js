@@ -229,10 +229,9 @@ export function buildPage(A, keyVote, flips, sysSize) {
   dots.forEach((d) => G(0x2E, d.x, vy(d.staff, d.x, d.y), d.staff, st[d.staff].sp * 0.4));
   const RC = { W: 0xB7, 2: 0xEE, 1: 0xCE, 0.5: 0xE4 };
   rests.forEach((r) => G(RC[r.kind], r.x, vy(r.staff, r.x, r.y), r.staff));
-  // Clave y armadura (la armadura votada en la página, igual en todos).
-  const key = keyVote !== undefined ? keyVote : 0;
+  // Clave y armadura (la votada en su sistema y los de al lado; o una para todos).
   st.forEach((s, i) => {
-    const sp = s.sp, cx = s.x0 + sp * 0.5, h = hdr[i];
+    const sp = s.sp, cx = s.x0 + sp * 0.5, h = hdr[i], key = Array.isArray(keyVote) ? keyVote[i] || 0 : keyVote || 0;
     G(CLEFC[h.clef] || 0x26, cx, V0[i] - sp * 2, i, sp * 2.5);
     const P = KEYPOS[h.clef === 'G8' ? 'G' : h.clef] || KEYPOS.G;
     for (let k = 0; k < Math.abs(key); k++) G(key > 0 ? 0x23 : 0x62, cx + sp * (2.6 + k), V0[i] - (key > 0 ? P.s : P.f)[k] * sp / 2, i, sp * 0.6);

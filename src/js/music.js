@@ -234,10 +234,11 @@ function analyse(pages, opts = {}) {
     const sysStart = ends.length ? best : 0, accPend = [];
     if (first === null) first = pi + ':' + si;
     const isFirst = first === pi + ':' + si;
-    // Cambio de tonalidad: si casi todos los pentagramas del sistema (sin el acompañamiento) empiezan con otra armadura, manda desde aquí.
+    // Cambio de tonalidad: si casi todos los pentagramas del sistema (sin el acompañamiento, si hay más) empiezan con otra armadura, manda desde aquí.
     if (!isFirst) {
-      const vals = [];
-      sys.forEach((st, k) => { if (accSet.has(refOf(st, k))) return; const G = P.glyphs.filter((g) => g.staff === st).sort((p, q) => p.x - q.x), sp = st.sp, heads = G.filter((g) => HEAD[g.c]); const r = keySigOf(G, st, G.filter((g) => CLEF[g.c] && g.y > st.bot - sp * 3 && g.y < st.top + sp * 3), heads, heads.length ? heads[0].x : st.x1); if (r) vals.push(r.val); });
+      const vals = [], vAcc = [];
+      sys.forEach((st, k) => { const acc = accSet.has(refOf(st, k)); const G = P.glyphs.filter((g) => g.staff === st).sort((p, q) => p.x - q.x), sp = st.sp, heads = G.filter((g) => HEAD[g.c]); const r = keySigOf(G, st, G.filter((g) => CLEF[g.c] && g.y > st.bot - sp * 3 && g.y < st.top + sp * 3), heads, heads.length ? heads[0].x : st.x1); if (r) (acc ? vAcc : vals).push(r.val); });
+      if (!vals.length) vals.push(...vAcc); // (sistema de piano solo: manda el piano)
       const cnt = {}; vals.forEach((v) => { cnt[v] = (cnt[v] || 0) + 1; });
       const top = Object.keys(cnt).map(Number).sort((p, q) => cnt[q] - cnt[p])[0];
       if (top !== undefined && top !== key && cnt[top] >= Math.ceil(vals.length * 0.75)) key = top;
@@ -772,7 +773,7 @@ export function analyseAll(pages, opts = {}) {
 }
 
 // Versión del lector: si cambia, se vuelven a leer las partituras guardadas.
-export const VERSION = 17;
+export const VERSION = 18;
 
 // Nombres de las voces a partir del nombre de cada pentagrama (S., A., Veu 1, Piano…).
 const ABBR = [[/^(s|sop|soprano|soprani|tiples?)\.?$/i, 'Soprano'], [/^(a|c|alt|alto|contralt|contralto)\.?$/i, 'Contralto'], [/^(t|ten|tenor|tenore)\.?$/i, 'Tenor'], [/^(b|bs|bajo|baix|bass|basso|bar)\.?$/i, 'Bajo'], [/^(p|pno|piano)\.?$/i, 'Piano']];
