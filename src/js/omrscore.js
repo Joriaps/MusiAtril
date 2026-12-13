@@ -197,8 +197,21 @@ export function keysBySystem(As, key) {
   return out;
 }
 
-export function scoreFromAnalyses(As) {
-  const pat = bySystemPattern(As);
+// Pasada por toda la obra antes de leer: las páginas de música salen todas con el mismo tamaño de pentagrama
+// (se escalan a SPT). Una portada con dibujos, una página de texto o el reverso que se transparenta dan
+// «pentagramas» de rayas muy juntas: si su espacio entre líneas no llega a 0,4 del de las páginas de música,
+// esa página se deja vacía (así no salen notas, armaduras ni compases inventados). Con una sola página no se compara.
+export function musicPages(As) {
+  const med = (A) => { const s = (A.st || []).map((x) => x.sp).sort((a, b) => a - b); return s.length ? s[s.length >> 1] : 0; };
+  const ref = Math.max(0, ...As.filter((A) => A.st && A.st.length >= 2).map(med));
+  return As.map((A) => {
+    if (!A.st || !A.st.length || !(med(A) < ref * 0.4)) return A;
+    return analysePage(BLANK);
+  });
+}
+
+export function scoreFromAnalyses(As0) {
+  const As = musicPages(As0), pat = bySystemPattern(As);
   let res = As.map((A) => buildPage(A));
   const votes = {}, sizes = {};
   res.forEach((R) => Object.keys(R.info.votes || {}).forEach((k) => { votes[k] = (votes[k] || 0) + R.info.votes[k]; }));
