@@ -180,7 +180,9 @@ export function findVerticals(cl, met) {
     const o = out.find((q) => s.x - q.xb <= 1 && Math.min(s.y1, q.y1) - Math.max(s.y0, q.y0) > minLen * 0.6);
     if (o) { o.xb = s.x; o.y0 = Math.min(o.y0, s.y0); o.y1 = Math.max(o.y1, s.y1); } else out.push({ xa: s.x, xb: s.x, y0: s.y0, y1: s.y1 });
   });
-  return out.filter((v) => v.xb - v.xa + 1 <= met.space * 0.4).map((v) => ({ x: (v.xa + v.xb) / 2, y0: v.y0, y1: v.y1, wd: v.xb - v.xa + 1 }));
+  // (una línea larga en un escaneo algo torcido se ve más ancha: una barra que cruza todo el coro, de 2.000 px, con
+  // medio grado de giro ocupa 15 px más; se le deja ese margen según lo larga que es)
+  return out.filter((v) => v.xb - v.xa + 1 <= met.space * 0.4 + (v.y1 - v.y0) * 0.008).map((v) => ({ x: (v.xa + v.xb) / 2, y0: v.y0, y1: v.y1, wd: v.xb - v.xa + 1 }));
 }
 
 // Cabezas de nota en las posiciones posibles de cada pentagrama (líneas, espacios y adicionales).
@@ -847,6 +849,14 @@ export function groupSystems2(cl, staves, verts, heads) {
   const bars = staves.map((s) => verts.filter((v) => !isStem(v) && v.y0 <= s.lineY(0, v.x) + s.sp * 0.7 && v.y1 >= s.lineY(4, v.x) - s.sp * 0.7 && v.y1 - v.y0 < s.sp * 40 && v.x > s.x0 + s.sp * 3 && v.x < s.x1 - s.sp).map((v) => v.x));
   // Barras que atraviesan dos pentagramas (de arriba del primero a abajo del segundo) también cuentan.
   const span = (i) => verts.some((v) => !isStem(v) && Math.abs(v.y0 - staves[i - 1].lineY(0, v.x)) < staves[i].sp && Math.abs(v.y1 - staves[i].lineY(4, v.x)) < staves[i].sp && v.x > staves[i].x0 + staves[i].sp * 3);
+  // Como un músico: la línea vertical del principio del sistema (a la izquierda de todo, antes de la clave) une sus
+  // pentagramas aunque las barras de compás vayan aparte (el coro con las suyas y el piano con las suyas). Sale de
+  // la línea de arriba de un pentagrama y acaba en la de abajo de otro, y pasa por el hueco entre estos dos.
+  const onTop = (y, x) => staves.some((q) => Math.abs(y - q.lineY(0, x)) < q.sp), onBot = (y, x) => staves.some((q) => Math.abs(y - q.lineY(4, x)) < q.sp);
+  const leftLine = (i) => {
+    const p = staves[i - 1], q = staves[i], sp = q.sp, xl = Math.min(p.x0, q.x0);
+    return verts.some((v) => v.x > xl - sp * 2 && v.x < xl + sp * 3 && v.y0 <= p.lineY(4, v.x) && v.y1 >= q.lineY(0, v.x) && onTop(v.y0, v.x) && onBot(v.y1, v.x));
+  };
   const left = groupSystems(cl, staves.slice(0)); // incluye la regla de espacios; solo se usa su parte de «tinta a la izquierda»
   const inkJoin = new Set(); left.forEach((g) => g.slice(1).forEach((i) => inkJoin.add(i)));
   const groups = [];
@@ -856,9 +866,16 @@ export function groupSystems2(cl, staves, verts, heads) {
       const a = bars[i - 1], b = bars[i], sp = s.sp;
       const match = a.filter((x) => b.some((y) => Math.abs(x - y) < sp * 0.6)).length;
       const aligned = a.length >= 2 && b.length >= 2 && match >= Math.min(a.length, b.length) * 0.6;
-      joined = aligned || span(i);
+      joined = aligned || span(i) || leftLine(i);
     }
     if (joined) groups[groups.length - 1].push(i); else groups.push([i]);
+  });
+  // Si una sola línea del principio va de arriba del primero a abajo del último, el sistema es seguro: ninguna regla
+  // de la obra (el tamaño de sistema más común) lo vuelve a partir.
+  groups.forEach((g) => {
+    if (g.length < 2) return;
+    const a = staves[g[0]], z = staves[g[g.length - 1]], sp = a.sp, xl = Math.min(...g.map((i) => staves[i].x0));
+    if (verts.some((v) => v.x > xl - sp * 2 && v.x < xl + sp * 3 && Math.abs(v.y0 - a.lineY(0, v.x)) < sp && Math.abs(v.y1 - z.lineY(4, v.x)) < sp)) g.sure = true;
   });
   return groups;
 }

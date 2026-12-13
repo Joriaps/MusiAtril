@@ -11,7 +11,11 @@ export function analysePage(img) {
   const bin = binarize(img), met = staffMetrics(bin), st0 = findStaves(bin, met);
   // Pentagramas de tamaño raro (p. ej. el de «tesituras» de algunas ediciones) fuera.
   const med = st0.map((s) => s.sp).sort((a, b) => a - b)[Math.floor(st0.length / 2)] || 0;
-  const st = st0.filter((s) => s.sp > med * 0.85 && s.sp < med * 1.2);
+  // Y el título en letras grandes tomado por pentagrama: mucho más estrecho que los demás, con menos de la mitad de
+  // tramos de línea y un espacio entre líneas que no es el de la página.
+  const mid = (f) => st0.map(f).sort((a, b) => a - b)[st0.length >> 1], mw = mid((s) => s.x1 - s.x0), mf = mid((s) => s.frags);
+  const title = (s) => st0.length >= 3 && s.x1 - s.x0 < mw * 0.6 && s.frags < mf * 0.6 && Math.abs(s.sp / med - 1) > 0.07;
+  const st = st0.filter((s) => s.sp > med * 0.85 && s.sp < med * 1.2 && !title(s));
   if (!st.length) return { st: [], empty: { st: [], V0: [], heads: [], verts: [], page: { staves: [], systems: [], glyphs: [], V: [], beams: [], arcs: [], texts: [], hl: [] }, info: { staves: 0, votes: {}, heads: 0, rests: 0, dots: 0, accs: 0, clefs: '', systems: '' } } };
   const cl = removeStaffLines(bin, met, st), cc = components(cl);
   // Cabeceras: clave y armadura; lo que cae dentro no son notas.
@@ -119,7 +123,7 @@ export function analysePage(img) {
   // leída (pasa con la del medio de un acorde).
   const inChord = (r) => { const s = st[r.staff], col = heads.filter((h) => h.staff === r.staff && !h.fake && Math.abs(h.x - r.x) < s.sp * 1.2); if (col.some((h) => h.kind === 'hueca' && Math.abs(h.x - r.x) < s.sp * 0.8 && Math.abs(h.y - r.y) < s.sp * 2)) return true; if (col.length < 2) return false; const ys = col.map((h) => h.y); return r.y > Math.min.apply(null, ys) - s.sp * 0.3 && r.y < Math.max.apply(null, ys) + s.sp * 0.3; };
   const dots = sm.dots.filter(inMusic), rests = sm.rests.filter((r) => inMusic(r) && !(r.y !== undefined && inChord(r)));
-  const groups0 = groupSystems2(cl, st, verts, heads);
+  let groups0 = groupSystems2(cl, st, verts, heads);
   // Sin clave a la vista, o el pentagrama se ve empezar mucho más tarde que los demás (lo leído al principio no es la
   // clave): la de la misma voz en otro sistema igual de la página o, si no, la que se repite cada tantos pentagramas.
   // Comparado con los otros pentagramas de su sistema; con los de toda la página solo si además salió clave de do
@@ -135,6 +139,47 @@ export function analysePage(img) {
     if (o) hdr[i].clef = hdr[o[k]].clef;
     else if (period) { const j = [i - period, i + period, i - 2 * period, i + 2 * period].find((x) => x >= 0 && x < st.length && !hdr[x].none); if (j !== undefined) hdr[i].clef = hdr[j].clef; }
   });
+  // Como un músico: si las claves de la página se repiten exactas cada «period» pentagramas (solista, coro y piano:
+  // sol-sol-sol-sol-fa-sol-fa…), cada tanda es un sistema. Manda sobre las líneas que unen pentagramas si estas lo
+  // parten en trozos (un solista con barras aparte) o si juntan varias tandas en uno; solo dos tandas de dos pueden
+  // ser de verdad un sistema (dos voces y piano: sol-fa-sol-fa), y entonces no se toca. Vale una clave mal leída.
+  let byPeriod = false;
+  const posClef = (k) => { const c = {}; for (let i = k; i < st.length; i += period) c[hdr[i].clef] = (c[hdr[i].clef] || 0) + 1; return Object.keys(c).sort((a, b) => c[b] - c[a])[0]; };
+  const odd = period >= 2 ? st.filter((q, i) => hdr[i].clef !== posClef(i % period)).length : 99;
+  if (period >= 2 && st.length % period === 0 && st.length / period >= 2 && odd <= 1 && new Set(Array.from({ length: period }, (_, k) => posClef(k))).size > 1) {
+    const chunk = (i) => Math.floor(i / period), inOne = (g) => chunk(g[0]) === chunk(g[g.length - 1]);
+    const whole = (g) => g[0] % period === 0 && g.length % period === 0;
+    const out = [];
+    let ok = true, changed = false;
+    groups0.forEach((g) => {
+      if (inOne(g)) { if (g.length < period) changed = true; return; }
+      if (whole(g) && (g.length / period >= 3 || period >= 3)) { changed = true; return; }
+      if (whole(g)) { out.push(g); return; }
+      ok = false;
+    });
+    if (ok) {
+      for (let c = 0; c < st.length / period; c++) {
+        const g = Array.from({ length: period }, (_, k) => c * period + k);
+        if (!out.some((o) => o.indexOf(g[0]) >= 0)) out.push(g);
+      }
+      groups0 = out.sort((a, b) => a[0] - b[0]); byPeriod = changed || groups0.every((g) => g.length === period);
+      if (byPeriod) groups0.forEach((g) => { g.sure = true; }); // (seguros: ninguna regla de la obra los vuelve a partir)
+    }
+  }
+  // Voces con sus barras aparte y el piano con las suyas unidas: los pentagramas sueltos que van justo encima de una
+  // pareja sol-fa unida (o de un grupo que acaba en ella: el coro unido y el solista aparte) son de su sistema (así salen sistemas de distinto tamaño en una página, si calla un solista).
+  if (!byPeriod && groups0.some((g) => g.length === 1)) {
+    const out = [];
+    let run = [];
+    groups0.forEach((g) => {
+      if (g.length === 1) { run.push(g[0]); return; }
+      const L = g.length;
+      if (L >= 2 && L <= 6 && run.length && run[run.length - 1] === g[0] - 1 && hdr[g[L - 2]].clef !== 'F' && hdr[g[L - 1]].clef === 'F') { const m = run.concat(g); m.sure = true; out.push(m); run = []; return; }
+      run.forEach((i) => out.push([i])); run = []; out.push(g);
+    });
+    run.forEach((i) => out.push([i]));
+    groups0 = out;
+  }
   // Llave de piano: forma alta a la izquierda que abarca justo dos pentagramas y se curva (en medio queda más a la izquierda).
   // El corchete del coro es recto. Esos dos pentagramas se tocan como acompañamiento.
   const piano = [];
@@ -182,7 +227,7 @@ export function analysePage(img) {
   if (period >= 4) st.forEach((q, i) => { if (highAsAlto(i) && cf(i) === 'G' && cf(i - 1) === 'G' && cf(i - 2) === 'G' && cf(i + 1) === 'F' && (i < 3 || cf(i - 3) === 'F') && piano.indexOf(i) < 0 && piano.indexOf(i - 1) < 0) hdr[i].clef = 'G8'; });
   // Pentagramas por sistema según las claves, si su patrón no es todo igual (sol, sol, sol con 8, fa…).
   const sysPeriod = period && new Set(hdr.slice(0, period).map((h) => h.clef)).size > 1 ? period : 0;
-  return { st, hdr, clefs, accs, verts, heads, dots, rests, groups0, piano, arcs, sysPeriod, w: img.w, h: img.h, place: img.place };
+  return { st, hdr, clefs, accs, verts, heads, dots, rests, groups0, piano, arcs, sysPeriod, byPeriod, w: img.w, h: img.h, place: img.place };
 }
 // Caja de la página en coordenadas de la imagen (y virtual = −fila), contando el margen alrededor del escaneo.
 function pageBox(A) {
@@ -240,7 +285,7 @@ export function buildPage(A, keyVote, flips, sysSize) {
   (A.clefs || []).forEach((c) => G(CLEFC[c.clef], c.x, V0[c.staff] - st[c.staff].sp * 2, c.staff, c.x1 - c.x));
   vst.forEach((v, i) => { v.tag = 'clave ' + hdr[i].clef; });
   let groups = A.groups0;
-  if (sysSize > 1) groups = [].concat(...groups.map((g) => (g.length > sysSize && g.length % sysSize === 0 ? Array.from({ length: g.length / sysSize }, (_, k) => g.slice(k * sysSize, (k + 1) * sysSize)) : [g])));
+  if (sysSize > 1 && !A.byPeriod) groups = [].concat(...groups.map((g) => (!g.sure && g.length > sysSize && g.length % sysSize === 0 ? Array.from({ length: g.length / sysSize }, (_, k) => g.slice(k * sysSize, (k + 1) * sysSize)) : [g])));
   // Trozos de sistema seguidos (no se vio la línea que los une) que juntos forman uno completo con las mismas claves
   // que los sistemas enteros de la página: son un sistema. Si no, la soprano y la contralto sueltas serían la misma voz.
   // (solo si en esta página las claves se repiten cada sysSize pentagramas: hay obras con sistemas de distinto tamaño)
