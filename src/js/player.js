@@ -159,6 +159,7 @@ export function playerPanel(view, o) {
   // Por dónde va: línea que avanza entre una nota y la siguiente del mismo sistema, y las notas que suenan.
   // Cada voz dice dónde va (su última nota y hacia la siguiente); manda lo que dice la mayoría: en una escaneada alguna
   // voz mal leída se adelanta o se retrasa, y la línea no debe saltar con ella.
+  let lastLine = null;
   function showNow(t) {
     const P = score.pts;
     if (!P.length) return;
@@ -171,7 +172,7 @@ export function playerPanel(view, o) {
       let b = null;
       for (let j = lo; j < L.length && j < lo + 8; j++) if (L[j][0] > a[0] + 0.001) { b = L[j]; break; }
       const x = b && b[5] === a[5] ? a[2] + (b[2] - a[2]) * Math.max(0, Math.min(1, (t - a[0]) / (b[0] - a[0]))) : a[2];
-      votes.push([a[5], x, t > a[1] + 0.01]);
+      votes.push([a[5], x, t > a[1] + 0.01, a[0]]);
     });
     // Una voz que calla (silencio) no sabe dónde está su silencio: avanzaría hacia su nota siguiente y adelantaría la
     // línea. Solo cuenta si no suena ninguna.
@@ -179,12 +180,21 @@ export function playerPanel(view, o) {
     if (!votes.length) return;
     const cnt = {};
     votes.forEach((v) => { cnt[v[0]] = (cnt[v[0]] || 0) + 1; });
-    const sys = +Object.keys(cnt).sort((p, q) => cnt[q] - cnt[p])[0], sy = score.sistemas[sys];
+    // (empate: el sistema de la nota que ha empezado más tarde; al pasar de sistema, una mano aún sostiene la anterior)
+    const late = {}; votes.forEach((v) => { late[v[0]] = Math.max(late[v[0]] === undefined ? -1 : late[v[0]], v[3]); });
+    const sys = +Object.keys(cnt).sort((p, q) => cnt[q] - cnt[p] || late[q] - late[p])[0], sy = score.sistemas[sys];
     if (!sy) return;
-    const xs = votes.filter((v) => v[0] === sys).map((v) => v[1]).sort((p, q) => p - q), x = xs[xs.length >> 1];
+    // (con dos voces, entre las dos: la que va hacia una nota lejana no arrastra la línea)
+    const xs = votes.filter((v) => v[0] === sys).map((v) => v[1]).sort((p, q) => p - q), m = xs.length >> 1;
+    let x = xs.length % 2 ? xs[m] : (xs[m - 1] + xs[m]) / 2;
+    // Dentro de un sistema la línea no vuelve atrás mientras suena (un arpegio que cruza de una mano a otra la movía).
+    if (lastLine && lastLine.sys === sys && t >= lastLine.t && t - lastLine.t < score.porCompas && x < lastLine.x) x = lastLine.x;
+    lastLine = { sys, x, t };
+    // Compás de cada tiempo: una nota ligada desde el compás anterior ya no lleva punto en su cabeza (la línea va por el siguiente).
+    const B = score.barras || [], barOf = (u) => { let lo = 0, hi = B.length; while (lo < hi) { const q = (lo + hi) >> 1; if (B[q] <= u + 0.002) lo = q + 1; else hi = q; } return lo; }, bNow = barOf(t);
     // Notas que suenan, solo las del sistema de la línea y cerca de ella.
     const dots = [], i = firstAt(t + 0.002) - 1;
-    for (let j = i; j >= 0 && P[j][0] > t - score.maxDur - 0.01 && dots.length < 40; j--) { const n = P[j]; if (n[0] <= t + 0.002 && n[1] > t && n[5] === sys && Math.abs(n[2] - x) < 0.12 && est[n[6]] && est[n[6]].oir) dots.push([n[2], n[3], n[4]]); }
+    for (let j = i; j >= 0 && P[j][0] > t - score.maxDur - 0.01 && dots.length < 40; j--) { const n = P[j]; if (n[0] <= t + 0.002 && n[1] > t && n[5] === sys && Math.abs(n[2] - x) < 0.12 && barOf(n[0]) === bNow && est[n[6]] && est[n[6]].oir) dots.push([n[2], n[3], n[4]]); }
     o.marks({ line: { pg: sy[0], x, y0: sy[1], y1: sy[2] }, dots });
   }
   // Parado: dónde empezará (línea azul en la primera nota del compás elegido).

@@ -290,8 +290,11 @@ function analyse(pages, opts = {}) {
       // pentagrama del sistema hay una barra entera a la misma altura.
       const across = (v) => { const ps = P.V.filter((w) => Math.abs(w.x - v.x) < sp * 0.3 && w.y1 > st.bot && w.y0 < st.top).map((w) => [Math.max(w.y0, st.bot), Math.min(w.y1, st.top)]).sort((p, q) => p[0] - q[0]); let n = 0, e = st.bot; ps.forEach(([p, q]) => { if (q > e) { n += q - Math.max(p, e); e = q; } }); return n / (st.top - st.bot); };
       const aligned = (v) => sys.some((q) => q !== st && P.V.some((w) => Math.abs(w.x - v.x) < sp * 0.4 && Math.abs(w.y0 - q.bot) < q.sp * 0.4 && Math.abs(w.y1 - q.top) < q.sp * 0.4));
-      const broken = (v) => v.y1 > st.bot && v.y0 < st.top && !isStem(v) && !P.V.some((w) => w !== v && Math.abs(w.x - v.x) < sp * 0.3 && w.y1 > st.bot && w.y0 < st.top && isStem(w)) && across(v) > 0.6 && aligned(v);
-      const bars = P.V.filter((v) => v.x > st.x0 + sp && ((covers(v, st) && (span2(v) ? onLine(v.y0) && onLine(v.y1) : !isStem(v) && ((onLine(v.y0) && onLine(v.y1)) || (!inside(v.y0) && !inside(v.y1) && partner(v))))) || broken(v))).map((v) => v.x).sort((a, b) => a - b).filter((x, i, A) => !i || x - A[i - 1] > sp * 0.5);
+      const broken = (v) => v.y1 > st.bot && v.y0 < st.top && v.y1 < st.top + sp * 0.5 && v.y0 > st.bot - sp * 0.5 && !isStem(v) && !P.V.some((w) => w !== v && Math.abs(w.x - v.x) < sp * 0.3 && w.y1 > st.bot && w.y0 < st.top && isStem(w)) && across(v) > 0.6 && aligned(v);
+      // Si en este sistema las barras cruzan los pentagramas (piano), una raya que solo cubre este pentagrama tiene que
+      // tener otra a la misma altura en el de al lado (si no, es la plica de una nota que no se ha leído).
+      const joined = P.V.filter((v) => v.x > st.x0 + sp && covers(v, st) && span2(v) && onLine(v.y0) && onLine(v.y1)).length >= 2;
+      const bars = P.V.filter((v) => v.x > st.x0 + sp && ((covers(v, st) && (span2(v) ? onLine(v.y0) && onLine(v.y1) : !isStem(v) && ((onLine(v.y0) && onLine(v.y1) && (!joined || aligned(v) || partner(v))) || (!inside(v.y0) && !inside(v.y1) && partner(v))))) || broken(v))).map((v) => v.x).sort((a, b) => a - b).filter((x, i, A) => !i || x - A[i - 1] > sp * 0.5);
       const clefAt = (x) => { let c = null; clefs.forEach((q) => { if (q.x <= x) c = q; }); return c || clefs[0] || { c: 0x26 }; };
       const base = (c) => { const t = CLEF[c.c]; const d = t === 'F' ? 18 : t === 'C' ? 24 : t === 'G8' ? 23 : 30; return d + (c.oct ? 7 * c.oct : 0); };
       // Cambio de tonalidad a mitad de sistema: tras una barra, alteraciones sueltas (sin nota a su derecha) antes de la
@@ -492,7 +495,7 @@ function analyse(pages, opts = {}) {
             if (Math.abs(t2 - F) < 0.01) { if (!best || v.n > best.n) best = { n: v.n, i, t }; return; }
             if (t2 > F) return;
             for (let j = i + 1; j < m && j <= i + 12; j++) {
-              if (E[j].x < E[i].x + sp * 0.5) continue; // (a la vez que ella: no la sigue)
+              if (E[j].x < E[i].x + sp * 1.1) continue; // (a la vez que ella, aunque la cabeza vaya algo desplazada por la otra voz: no la sigue)
               const o = st[j].get(t2);
               if (!o || o.n < v.n + 1) st[j].set(t2, { n: v.n + 1, prev: [i, t] });
             }
@@ -513,12 +516,23 @@ function analyse(pages, opts = {}) {
         };
         const triplets = (E, F) => {
           const runs = runsOf(E), score = () => { const c = chainOf(E, F, E[0].a.sp); return c ? c.length : 0; };
-          if (!runs.length) return;
           const set = (r, k) => r.forEach((c) => c.es.forEach((e) => { e.q = e.q0 * k; (e.ns || []).forEach((n) => { n.q = e.q; }); }));
           E.forEach((e) => { e.q0 = e.q; });
           let best = score(), pick = null;
-          [runs].concat(runs.length > 1 ? runs.map((r) => [r]) : []).forEach((rs) => { rs.forEach((r) => set(r, 2 / 3)); const v = score(); if (v > best) { best = v; pick = rs; } rs.forEach((r) => set(r, 1)); });
-          if (pick) pick.forEach((r) => set(r, 2 / 3));
+          [runs].concat(runs.length > 1 ? runs.map((r) => [r]) : []).forEach((rs) => { if (!rs.length) return; rs.forEach((r) => set(r, 2 / 3)); const v = score(); if (v > best) { best = v; pick = rs; } rs.forEach((r) => set(r, 1)); });
+          if (pick) { pick.forEach((r) => set(r, 2 / 3)); return; }
+          if (best) return;
+          // Nada cuadra: una tirada de figuras iguales puede ser dos cosas seguidas mal leídas (seisillos y luego fusas con
+          // una barra que no se vio): se prueba a partirla en dos, cada trozo tal cual, a 2/3 o a la mitad.
+          const R = (() => { const C = []; E.forEach((e) => { const c = C.find((q) => Math.abs(q.x - e.x) < e.a.sp * 0.5); if (c) c.es.push(e); else C.push({ x: e.x, q: e.q, es: [e] }); }); const rs = []; C.forEach((c, j) => { const r = rs[rs.length - 1]; if (r && Math.abs(C[j - 1].q - c.q) < 1e-6 && c.q <= 0.5 && !c.es.some((e) => e.rest)) r.push(c); else rs.push([c]); }); return rs.filter((r) => r.length >= 4 && r[0].q <= 0.5); })();
+          const ok = (part, f) => (f === 1 ? true : part.length >= 2 && part.length % (f < 0.6 ? 2 : 3) === 0);
+          let bs = 0, bp = null;
+          R.forEach((r) => { for (let k = 0; k <= r.length; k++) [1, 2 / 3, 1 / 2].forEach((fa) => [1, 2 / 3, 1 / 2].forEach((fb) => {
+            const P1 = r.slice(0, k), P2 = r.slice(k);
+            if ((fa === 1 && fb === 1) || !ok(P1, fa) || !ok(P2, fb) || (fa !== 1 && !P1.length) || (fb !== 1 && !P2.length)) return;
+            set(P1, fa); set(P2, fb); const v = score(); if (v > bs) { bs = v; bp = [P1, fa, P2, fb]; } set(r, 1);
+          })); });
+          if (bp) { set(bp[0], bp[1]); set(bp[2], bp[3]); }
         };
         let bar0 = sysStart;
         const bis = Object.keys(byBar).map(Number).sort((a, b) => a - b), firstBi = bis[0];
@@ -535,7 +549,11 @@ function analyse(pages, opts = {}) {
             bar0 += F0;
             return;
           }
-          const per = byBar[bi], all = [].concat(...Object.values(per)).sort((p, q) => p.x - q.x);
+          // Silencio suelto al principio, muy a la izquierda de lo primero del otro pentagrama (un bemol de la armadura,
+          // una letra): no cuenta (retrasaba un tiempo todo el compás).
+          const per = byBar[bi];
+          Object.keys(per).forEach((ai) => { const E = per[ai].sort((p, q) => p.x - q.x), sp = accPend[ai].sp, oth = [].concat(...Object.keys(per).filter((k) => k !== ai).map((k) => per[k])); if (oth.length && E.length > 1 && E[0].rest && !E[1].rest && E[1].x - E[0].x > sp * 2 && oth.every((o) => o.x - E[0].x > sp * 2.5)) E.shift(); if (!E.length) delete per[ai]; });
+          const all = [].concat(...Object.values(per)).sort((p, q) => p.x - q.x);
           let F = opts.pickup && isFirst && bi === firstBi ? opts.pickup : F0;
           Object.values(per).forEach((E) => { E.sort((p, q) => p.x - q.x); triplets(E, F); });
           // Cadenas: primero la del pentagrama con más notas fijadas; las de los demás, si no contradicen lo fijado.
@@ -569,6 +587,8 @@ function analyse(pages, opts = {}) {
               const t = L.t + dL / Math.max(1, R.x - L.x) * (R.t - L.t);
               e.t = grid(L.t, R.t).sort((p, q) => Math.abs(p - t) - Math.abs(q - t))[0];
             });
+            // Nada empieza al final del compás o después (sonaría ya en el siguiente y la línea se quedaba atrás).
+            all.forEach((e) => { if (e.t > F - 1e-6) e.t = Math.max(0, F - 0.25); });
           } else {
             // Nada cuadra: de izquierda a derecha, cada columna cuando acaba lo más corto que suena.
             let cur = 0, ends = [], x0 = null;
@@ -580,6 +600,9 @@ function analyse(pages, opts = {}) {
             });
             const nat = Math.max(...all.map((e) => e.t + e.q));
             if (nat > F * 1.5 && wide(bi)) F = Math.round(nat / F) * F;
+            // Se sale del compás (faltan o sobran notas leídas): cada una según su sitio entre la primera y la barra del final,
+            // a semicorcheas. El compás dura lo que dura y la línea avanza pareja.
+            else if (nat > F + 0.01) { const x0 = all[0].x, w = Math.max(sp0, xEnd - x0); all.forEach((e) => { e.t = Math.min(F - 0.25, Math.max(0, Math.round((e.x - x0) / w * F * 4) / 4)); }); }
           }
           // Tirada de tres iguales que ha quedado a tercios de su figura (por la otra mano): tresillo.
           Object.values(per).forEach((E) => runsOf(E).forEach((r) => { for (let k = 0; k + 2 < r.length; k += 3) { const g = r.slice(k, k + 3), q = g[0].q, ts = g.map((c) => c.es[0].t); if (ts.every((t) => t !== undefined) && Math.abs(ts[1] - ts[0] - q * 2 / 3) < 0.01 && Math.abs(ts[2] - ts[1] - q * 2 / 3) < 0.01) g.forEach((c) => c.es.forEach((e) => { e.q = q * 2 / 3; (e.ns || []).forEach((n) => { n.q = e.q; }); })); } }));
@@ -749,7 +772,7 @@ export function analyseAll(pages, opts = {}) {
 }
 
 // Versión del lector: si cambia, se vuelven a leer las partituras guardadas.
-export const VERSION = 16;
+export const VERSION = 17;
 
 // Nombres de las voces a partir del nombre de cada pentagrama (S., A., Veu 1, Piano…).
 const ABBR = [[/^(s|sop|soprano|soprani|tiples?)\.?$/i, 'Soprano'], [/^(a|c|alt|alto|contralt|contralto)\.?$/i, 'Contralto'], [/^(t|ten|tenor|tenore)\.?$/i, 'Tenor'], [/^(b|bs|bajo|baix|bass|basso|bar)\.?$/i, 'Bajo'], [/^(p|pno|piano)\.?$/i, 'Piano']];
