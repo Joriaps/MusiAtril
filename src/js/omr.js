@@ -425,6 +425,22 @@ export function attachStems(heads, verts, staves, cl) {
   });
   // Hueca sin plica pegada a otra nota con plica a la misma altura: es un trozo de esa nota (o de su barra), no otra.
   heads.forEach((h) => { if (h.kind === 'hueca' && !h.up && !h.dn && heads.some((g) => g !== h && !g.fake && g.staff === h.staff && (g.up || g.dn) && (g.step === h.step ? Math.abs(g.x - h.x) < staves[h.staff].sp * 1.1 : Math.abs(g.step - h.step) === 1 && g.kind === 'llena' && h.x > g.x && h.x - g.x < staves[h.staff].sp * 1.2))) h.fake = true; }); // (a un paso y a la derecha: la punta del corchete que baja hasta la cabeza)
+  // Negra y blanca en la misma plica no puede ser: la blanca que queda hacia la punta (más allá de la negra) es la
+  // banderilla de la corchea, que al curvarse junto a la plica deja un hueco cerrado (plicas hacia abajo).
+  heads.forEach((h) => {
+    const v = h.up || h.dn;
+    if (h.kind !== 'hueca' || h.fake || !v) return;
+    const tip = h.dn === v ? v.y1 : v.y0, mates = heads.filter((g) => g !== h && !g.fake && g.kind === 'llena' && (g.up === v || g.dn === v));
+    if (mates.length && mates.every((g) => Math.abs(g.y - tip) > Math.abs(h.y - tip))) h.fake = true;
+  });
+  // Plicas cruzadas en la misma columna: una nota con la plica hacia abajo que pasa por otra de más abajo cuya
+  // «plica» sube a su lado. Dos voces nunca se ponen así: lo de abajo es la banderilla de la corchea (su parte
+  // derecha, casi vertical, parece una plica y la curva, una cabeza).
+  heads.forEach((h) => {
+    if (!h.up || h.dn || h.fake) return;
+    const sp = staves[h.staff].sp;
+    if (heads.some((g) => g !== h && !g.fake && g.staff === h.staff && g.dn && !g.up && Math.abs(g.x - h.x) < sp * 0.5 && g.y < h.y - sp * 0.5 && g.dn.y1 > h.y)) h.fake = true;
+  });
   heads = heads.filter((h) => !h.fake);
   // Sin plica, solo dentro del pentagrama o en sus líneas adicionales cercanas (la letra de la canción queda fuera).
   // (una redonda puede ir lejos, sobre sus líneas adicionales: se comprueban después)
@@ -752,6 +768,13 @@ export function findSmall(cl, cc, staves, heads, verts) {
     }
     if (wd > 0.18 && wd < 0.6 && ht > 0.18 && ht < 0.6) {
       return; // resto de línea u otra mota
+    }
+    // Silencio de corchea cuya bolita se leyó como una negra sin plica (una cabeza negra siempre lleva plica): la
+    // forma manda; es un silencio y esa «nota» se quita.
+    const r8 = ht > 1.1 && ht <= 2.4 && wd > 0.5 && wd < 1.45 && step > 1 && step < 7 && fill > 0.18 && fill < 0.6;
+    const on = heads.filter((h) => h.staff === si && h.x >= c.x0 - sp * 0.2 && h.x <= c.x1 + sp * 0.2 && h.y >= c.y0 && h.y <= c.y1);
+    if (r8 && on.length === 1 && on[0].kind === 'llena' && !on[0].up && !on[0].dn && on[0].y < cy && !verts.some((v) => v.x >= c.x0 && v.x <= c.x1 && v.y0 <= c.y1 && v.y1 >= c.y0)) {
+      on[0].rest = true; rests.push({ staff: si, x: c.x0, y: cy, kind: 0.5 }); return;
     }
     if (used(c, sp) || c.n < sp * sp * 0.15) return;
     // Silencio de redonda o de blanca: bloque macizo bajo/sobre la línea del centro.

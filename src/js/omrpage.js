@@ -119,6 +119,7 @@ export function analysePage(img) {
   const tipY = (h, v, up) => { const tip = up ? v.y0 : v.y1, ys = heads.filter((o) => o.up === v || o.dn === v || (o.staff === h.staff && !o.up && !o.dn && Math.abs(o.x - h.x) < st[h.staff].sp * 0.6 && (up ? o.y < h.y && o.y > tip : o.y > h.y && o.y < tip))).map((o) => o.y); return ys.length ? (up ? Math.min(...ys) : Math.max(...ys)) : h.y; };
   heads.forEach((h) => { h.beams = countBeams(cl, h, st[h.staff].sp, bin, st[h.staff], met.line, false, h.up || h.dn ? tipY(h, h.up || h.dn, !!h.up) : h.y); if (h.up && h.dn) h.beamsDn = countBeams(cl, h, st[h.staff].sp, bin, st[h.staff], met.line, true); });
   const sm = findSmall(cl, cc, st, heads, verts), inMusic = (o) => o.x > hdr[o.staff].end + st[o.staff].sp * 0.2 && !inClef(o); // nada antes de clave, armadura y compás
+  heads = heads.filter((h) => !h.rest); // (bolitas de silencios de corchea, no notas)
   // Un «silencio» en la columna de un acorde, entre sus cabezas, o pegado a una blanca o redonda, es una cabeza mal
   // leída (pasa con la del medio de un acorde).
   const inChord = (r) => { const s = st[r.staff], col = heads.filter((h) => h.staff === r.staff && !h.fake && Math.abs(h.x - r.x) < s.sp * 1.2); if (col.some((h) => h.kind === 'hueca' && Math.abs(h.x - r.x) < s.sp * 0.8 && Math.abs(h.y - r.y) < s.sp * 2)) return true; if (col.length < 2) return false; const ys = col.map((h) => h.y); return r.y > Math.min.apply(null, ys) - s.sp * 0.3 && r.y < Math.max.apply(null, ys) + s.sp * 0.3; };
