@@ -104,7 +104,8 @@ function fixByRhythm(res, r, full) {
       const bars = R.verts.filter((v) => Math.abs(v.y0 - s.lineY(0, v.x)) < s.sp * 0.6 && Math.abs(v.y1 - s.lineY(4, v.x)) < s.sp * 0.6 && !R.heads.some((h) => h.up === v || h.dn === v)).map((v) => v.x).sort((a, b) => a - b);
       const barOf = (x) => bars.filter((b) => b < x).length;
       const inStaff = (n) => n.pg === pi && n.y <= R.V0[i] + s.sp * 6 && n.y >= R.V0[i] - s.sp * 10;
-      Object.keys(r.voices).forEach((id) => {
+      // (no en el piano: suma las notas de cada acorde y no cuadra nunca; su ritmo lo resuelve music.js compás a compás)
+      Object.keys(r.voices).filter((id) => !/p$/.test(id)).forEach((id) => {
         const sums = {};
         r.voices[id].filter(inStaff).forEach((n) => { const b = barOf(n.x); sums[b] = (sums[b] || 0) + n.dur; });
         Object.keys(sums).forEach((b) => {

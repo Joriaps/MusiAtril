@@ -162,7 +162,7 @@ export function playerPanel(view, o) {
   function showNow(t) {
     const P = score.pts;
     if (!P.length) return;
-    const votes = [];
+    let votes = [];
     score.pv.forEach((L) => {
       let lo = 0, hi = L.length;
       while (lo < hi) { const m = (lo + hi) >> 1; if (L[m][0] <= t + 0.002) lo = m + 1; else hi = m; }
@@ -171,8 +171,11 @@ export function playerPanel(view, o) {
       let b = null;
       for (let j = lo; j < L.length && j < lo + 8; j++) if (L[j][0] > a[0] + 0.001) { b = L[j]; break; }
       const x = b && b[5] === a[5] ? a[2] + (b[2] - a[2]) * Math.max(0, Math.min(1, (t - a[0]) / (b[0] - a[0]))) : a[2];
-      votes.push([a[5], x]);
+      votes.push([a[5], x, t > a[1] + 0.01]);
     });
+    // Una voz que calla (silencio) no sabe dónde está su silencio: avanzaría hacia su nota siguiente y adelantaría la
+    // línea. Solo cuenta si no suena ninguna.
+    if (votes.some((v) => !v[2])) votes = votes.filter((v) => !v[2]);
     if (!votes.length) return;
     const cnt = {};
     votes.forEach((v) => { cnt[v[0]] = (cnt[v[0]] || 0) + 1; });

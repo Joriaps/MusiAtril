@@ -81,14 +81,22 @@ export function analysePage(img) {
     const sp = st[i].sp, near = heads.filter((h) => h.staff === i && h.x > hd.end - sp * 0.5 && h.x < hd.end + sp * 4.2);
     const up = near.filter((h) => h.step >= 0 && h.step <= 4), dn = near.filter((h) => h.step >= 4 && h.step <= 8);
     const pair = up.find((a) => dn.some((b) => b !== a && Math.abs(b.x - a.x) < sp * 1.2 && b.step - a.step >= 3));
-    if (pair) { hd.end = Math.max(...near.filter((h) => Math.abs(h.x - pair.x) < sp * 0.9).map((h) => h.x)) + sp * 0.8; hd.time = true; }
+    if (pair) hd.cand = { end: Math.max(...near.filter((h) => Math.abs(h.x - pair.x) < sp * 0.9).map((h) => h.x)) + sp * 0.8, x: pair.x };
     // Compás «C» (o «C» partida): una forma de unos dos espacios de alto centrada en la línea del medio, justo tras la armadura.
-    if (!hd.time && true) {
+    if (!hd.time && !hd.cand) {
       const s = st[i], c = cc.comps.find((c) => { const cx = (c.x0 + c.x1) / 2, ht = (c.y1 - c.y0 + 1) / sp, wd = (c.x1 - c.x0 + 1) / sp;
         return cx > hd.end - sp * 0.5 && cx < hd.end + sp * 3.5 && ht > 1.5 && ht < 2.6 && wd > 0.9 && wd < 2.1 && Math.abs((c.y0 + c.y1) / 2 - s.lineY(2, cx)) < sp * 0.6; });
-      if (c) { hd.end = c.x1 + sp * 0.3; hd.time = true; }
+      if (c) hd.cand = { end: c.x1 + sp * 0.3, x: (c.x0 + c.x1) / 2 };
     }
   });
+  // El compás va en todos los pentagramas del sistema a la misma altura: lo visto así en uno solo (sin cifras claras)
+  // tiene que estar también en el de arriba o el de abajo; si no, es un acorde de blancas apiladas al empezar el sistema.
+  hdr.forEach((hd, i) => {
+    if (!hd.cand) return;
+    const sp = st[i].sp, at = (N) => N && (N.tsBox ? (N.tsBox.x0 + N.tsBox.x1) / 2 : N.cand ? N.cand.x : null);
+    if ([hdr[i - 1], hdr[i + 1]].some((N) => { const x = at(N); return x !== null && x !== undefined && Math.abs(x - hd.cand.x) < sp * 2.5; })) { hd.end = hd.cand.end; hd.time = true; }
+  });
+  hdr.forEach((hd) => { delete hd.cand; });
   heads = heads.filter((h) => h.x > hdr[h.staff].end + st[h.staff].sp * 0.3 && !inClef(h));
   // Líneas adicionales: todas las que hay entre el pentagrama y la nota (una sola no basta: la de otra nota de la columna).
   const ledger = (h) => {

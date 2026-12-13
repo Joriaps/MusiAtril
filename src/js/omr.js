@@ -289,6 +289,28 @@ export function attachStems(heads, verts, staves, cl) {
     h.up = up.sort((a, b) => Math.abs(a.y1 - h.y) - Math.abs(b.y1 - h.y))[0] || null;
     h.dn = dn.sort((a, b) => Math.abs(a.y0 - h.y) - Math.abs(b.y0 - h.y))[0] || null;
   });
+  // Dos cabezas en el extremo de la misma plica: es de la que lo toca; la otra, a más de medio espacio, no (en dos
+  // voces, la negra de abajo quedaba en la plica de las blancas de arriba).
+  heads.forEach((h) => {
+    const sp = staves[h.staff].sp;
+    ['up', 'dn'].forEach((k) => {
+      const v = h[k];
+      if (!v) return;
+      const end = k === 'up' ? v.y1 : v.y0, d = Math.abs(end - h.y);
+      if (d > sp * 0.6 && heads.some((g) => g !== h && g[k] === v && Math.abs(end - g.y) < d - sp * 0.3)) h[k] = null;
+    });
+  });
+  // La negra de la voz de abajo bajo un acorde de blancas de la de arriba (plica arriba): su plica baja pasa por detrás de
+  // las blancas y su punta toca la de arriba del acorde, que se la quedaba. La negra se queda la plica; la blanca, su acorde.
+  heads.forEach((F) => {
+    if (F.up || F.dn || F.kind !== 'llena') return;
+    const sp = staves[F.staff].sp;
+    const H = heads.find((o) => o !== F && o.staff === F.staff && o.kind === 'hueca' && o.dn && !o.up && o.y < F.y - sp * 0.5 && F.x - o.dn.x > sp * 0.25 && F.x - o.dn.x < sp * 1.0 && o.dn.y1 - F.y > sp * 1.5);
+    if (!H) return;
+    const U = heads.find((o) => o !== H && o.staff === F.staff && o.kind === 'hueca' && o.up && H.y > o.up.y0 && H.y < o.up.y1 + sp * 0.3 && o.up.x - H.x > sp * 0.25 && o.up.x - H.x < sp * 1.0);
+    if (!U) return;
+    F.dn = H.dn; F.dn.y0 = Math.max(F.dn.y0, F.y - sp * 0.3); H.dn = null; H.up = U.up; H.chord = true; // (la plica empieza en la negra)
+  });
   // Una cabeza hueca sin plica (redonda) solo vale dentro del pentagrama o en sus líneas adicionales cercanas:
   // así se descartan las letras de la canción («o», «a»…), que quedan debajo.
   // Una plica tiene la nota en un extremo y la barra o el corchete en el otro: lo que aparezca en la punta
