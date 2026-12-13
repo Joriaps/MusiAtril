@@ -157,7 +157,10 @@ function sameStaff(a, b) {
 function staffMap(pages) {
   const all = [].concat(...pages.map((P) => P.systems)), map = new Map();
   if (!all.length) return map;
-  const ref = all.slice().sort((a, b) => b.length - a.length)[0];
+  // El sistema de referencia: de los más largos, el que más se repite (nombres y claves); uno mal leído no manda.
+  const L = Math.max(...all.map((x) => x.length)), sig = (x) => x.map((q) => (q.label || '') + '/' + (q.tag || '')).join('+'), cnt = {};
+  all.forEach((x) => { if (x.length === L) cnt[sig(x)] = (cnt[sig(x)] || 0) + 1; });
+  const ref = all.filter((x) => x.length === L).sort((a, b) => cnt[sig(b)] - cnt[sig(a)])[0];
   all.forEach((sys) => {
     if (sys.length === ref.length) { sys.forEach((st, k) => map.set(st, k)); return; }
     let from = 0;
@@ -211,13 +214,18 @@ function keySigOf(G, st, clefs, heads, firstHead) {
 function analyse(pages, opts = {}) {
   const smap = staffMap(pages), refOf = (st, k) => (smap.has(st) ? smap.get(st) : k);
   const voices = {}; // id → [{t, dur, midi, name}]
-  let key = 0, beats = opts.beats || 4, beatType = opts.beatType || 4, warn = []; const barSum = {}, repeats = [], voltas = [], barReal = {};
+  let key = 0, beats = opts.beats || 4, beatType = opts.beatType || 4, warn = []; const barSum = {}, repeats = [], voltas = [], barReal = {}, barLen = {}; // (barLen: lo que dura de verdad el compás, si no es lo que suma)
   const timeOf = {}; // tiempo acumulado por voz
   let first = null; // «página:sistema» del primer sistema con música
   const ACC_RE = /piano|^p\.?$|pno|organ|òrgan|teclat|acomp|guit/i, accSet = new Set();
   pages.forEach((P) => P.systems.forEach((sys) => sys.forEach((st, k) => { if (ACC_RE.test(st.label || '')) accSet.add(refOf(st, k)); })));
   // Si todo es acompañamiento (obra para piano sola), se lee como voces normales.
-  if (pages.length && accSet.size >= Math.max(...pages.map((P) => Math.max(0, ...P.systems.map((x) => x.length))))) accSet.clear();
+  const soloPiano = pages.length > 0 && accSet.size > 0 && accSet.size >= Math.max(...pages.map((P) => Math.max(0, ...P.systems.map((x) => x.length))));
+  // Escaneados: el piano se lee siempre como acompañamiento (por columnas, sin repartir en voces por las plicas, que
+  // en un escaneo se leen mal); en los sistemas sin coro, con el ritmo de cada compás (más abajo). Piano solo digital:
+  // como voces normales.
+  const omrScore = pages.some((P) => P.glyphs.some((g) => g.font === 'omr')), pianoCols = omrScore;
+  if (soloPiano && !omrScore) accSet.clear();
   pages.forEach((P, pi) => P.systems.forEach((sys, si) => {
     // Inicio del sistema: el tiempo en que coinciden más partes (una parte con un error no arrastra a las demás).
     const ends = Object.values(timeOf).map((t) => Math.round(t * 1000) / 1000), count = {};
@@ -270,7 +278,20 @@ function analyse(pages, opts = {}) {
       }
       // Barra de compás: cubre el pentagrama entero (puede seguir hacia otros pentagramas) y empieza y acaba en una línea de pentagrama.
       const onLine = (y) => P.staves.some((q) => Math.abs(y - q.top) < sp * 0.4 || Math.abs(y - q.bot) < sp * 0.4);
-      const bars = P.V.filter((v) => v.y1 >= st.top - sp * 0.4 && v.y0 <= st.bot + sp * 0.4 && onLine(v.y0) && onLine(v.y1) && v.x > st.x0 + sp && !isStem(v)).map((v) => v.x).sort((a, b) => a - b);
+      // Una barra que cruza dos pentagramas no es una plica aunque haya una nota pegada; y en el piano la barra puede
+      // salir partida entre los dos pentagramas (cada trozo sobresale del suyo hacia el hueco): vale si el otro trozo
+      // está alineado cubriendo otro pentagrama.
+      const covers = (v, q) => v.y1 >= q.top - q.sp * 0.4 && v.y0 <= q.bot + q.sp * 0.4;
+      const span2 = (v) => P.staves.filter((q) => covers(v, q)).length >= 2;
+      const inside = (y) => P.staves.some((q) => y < q.top - q.sp * 0.4 && y > q.bot + q.sp * 0.4);
+      const tight = (v, q) => v.y1 >= q.top - q.sp * 0.15 && v.y0 <= q.bot + q.sp * 0.15;
+      const partner = (v) => tight(v, st) && P.V.some((w) => w !== v && Math.abs(w.x - v.x) < sp * 0.5 && (w.y1 < v.y0 ? v.y0 - w.y1 : w.y0 - v.y1) > 0 && (w.y1 < v.y0 ? v.y0 - w.y1 : w.y0 - v.y1) < sp * 2.5 && !inside(w.y0) && !inside(w.y1) && P.staves.some((q) => Math.abs(q.top - st.top) > sp && tight(w, q)) && !isStem(w));
+      // Barra rota (fotocopia): los trozos en la misma columna cubren casi todo el pentagrama, sin nota pegada, y en otro
+      // pentagrama del sistema hay una barra entera a la misma altura.
+      const across = (v) => { const ps = P.V.filter((w) => Math.abs(w.x - v.x) < sp * 0.3 && w.y1 > st.bot && w.y0 < st.top).map((w) => [Math.max(w.y0, st.bot), Math.min(w.y1, st.top)]).sort((p, q) => p[0] - q[0]); let n = 0, e = st.bot; ps.forEach(([p, q]) => { if (q > e) { n += q - Math.max(p, e); e = q; } }); return n / (st.top - st.bot); };
+      const aligned = (v) => sys.some((q) => q !== st && P.V.some((w) => Math.abs(w.x - v.x) < sp * 0.4 && Math.abs(w.y0 - q.bot) < q.sp * 0.4 && Math.abs(w.y1 - q.top) < q.sp * 0.4));
+      const broken = (v) => v.y1 > st.bot && v.y0 < st.top && !isStem(v) && !P.V.some((w) => w !== v && Math.abs(w.x - v.x) < sp * 0.3 && w.y1 > st.bot && w.y0 < st.top && isStem(w)) && across(v) > 0.6 && aligned(v);
+      const bars = P.V.filter((v) => v.x > st.x0 + sp && ((covers(v, st) && (span2(v) ? onLine(v.y0) && onLine(v.y1) : !isStem(v) && ((onLine(v.y0) && onLine(v.y1)) || (!inside(v.y0) && !inside(v.y1) && partner(v))))) || broken(v))).map((v) => v.x).sort((a, b) => a - b).filter((x, i, A) => !i || x - A[i - 1] > sp * 0.5);
       const clefAt = (x) => { let c = null; clefs.forEach((q) => { if (q.x <= x) c = q; }); return c || clefs[0] || { c: 0x26 }; };
       const base = (c) => { const t = CLEF[c.c]; const d = t === 'F' ? 18 : t === 'C' ? 24 : t === 'G8' ? 23 : 30; return d + (c.oct ? 7 * c.oct : 0); };
       // Cambio de tonalidad a mitad de sistema: tras una barra, alteraciones sueltas (sin nota a su derecha) antes de la
@@ -352,12 +373,19 @@ function analyse(pages, opts = {}) {
       }
       // Voces. Con plicas hacia los dos lados a la vez hay dos voces: arriba la primera, abajo la segunda.
       const near = (x1, x2) => Math.abs(x1 - x2) < sp * 1.7;
-      const opp = notes.filter((n) => n.sx !== null && notes.some((m) => m.sx !== null && m.up !== n.up && near(m.x, n.x))).length;
       // También hay dos voces si una nota larga sin plica (redonda) suena a la vez que un silencio o que otra nota con
       // plica que no es de su acorde: en una sola voz irían una detrás de otra.
-      const loose = notes.filter((n) => n.sx === null && n.q >= 2);
-      const clash = loose.filter((n) => rests.some((r) => Math.abs(r.x - n.x) < sp * 1.1) || notes.some((m) => m.sx !== null && Math.abs(m.x - n.x) < sp * 0.5)).length;
-      const two = opp > notes.length * 0.15 || clash >= 2 || (clash > 0 && clash >= loose.length * 0.5);
+      const barOf = (x) => bars.filter((b) => b < x).length, full = beats * 4 / beatType;
+      const twoIn = (ns, rs) => {
+        const opp = ns.filter((n) => n.sx !== null && ns.some((m) => m.sx !== null && m.up !== n.up && near(m.x, n.x))).length;
+        const loose = ns.filter((n) => n.sx === null && n.q >= 2);
+        const clash = loose.filter((n) => rs.some((r) => Math.abs(r.x - n.x) < sp * 1.1) || ns.some((m) => m.sx !== null && Math.abs(m.x - n.x) < sp * 0.5)).length;
+        return opp > ns.length * 0.15 || clash >= 2 || (clash > 0 && clash >= loose.length * 0.5);
+      };
+      // En el piano solo se mira compás a compás: una mano puede llevar dos voces en un compás y una sola en el siguiente.
+      const two = twoIn(notes, rests), barTwo = {};
+      if (two && soloPiano) notes.concat(rests).forEach((o) => { const b = barOf(o.x); if (!(b in barTwo)) barTwo[b] = twoIn(notes.filter((n) => barOf(n.x) === b), rests.filter((r) => barOf(r.x) === b)); });
+      const twoAt = (x) => two && (!soloPiano || !!barTwo[barOf(x)]);
       const ids = two ? [kk + 'a', kk + 'b'] : [kk + 'a'];
       ids.forEach((id) => { voices[id] = voices[id] || []; timeOf[id] = sysStart; });
       // Grupos: notas de la misma plica (acorde) o, sin plica, en la misma columna.
@@ -365,10 +393,9 @@ function analyse(pages, opts = {}) {
       notes.forEach((n) => { const g = groups.find((q) => (n.sx !== null ? q.sx === n.sx && q.up === n.up : q.sx === null && near(q.x, n.x))); if (g) g.ns.push(n); else groups.push({ sx: n.sx, up: n.up, x: n.x, ns: [n] }); });
       const lanes = ids.map(() => []);
       const add = (i, x, q, ns, w) => lanes[i].push({ x, q, ns, w }), amb = [];
-      const barOf = (x) => bars.filter((b) => b < x).length, full = beats * 4 / beatType;
       groups.forEach((g) => {
         const s2 = g.ns.slice().sort((p, q) => q.d - p.d), q = Math.min(...g.ns.map((n) => n.q));
-        if (!two) { add(0, g.x, q, s2); return; }
+        if (!twoAt(g.x)) { add(0, g.x, q, s2); return; }
         const other = groups.some((o) => o !== g && o.sx !== null && g.sx !== null && o.up !== g.up && near(o.x, g.x));
         if (g.sx !== null && other) { add(g.up ? 0 : 1, g.x, q, [g.up ? s2[0] : s2[s2.length - 1]]); return; }
         // Redonda (o acorde de redondas) junto a un silencio o a una nota con plica: va entera a la otra voz.
@@ -377,13 +404,13 @@ function analyse(pages, opts = {}) {
           if (m) { add(m.up ? 1 : 0, g.x, q, s2); return; }
           if (r && s2.length >= 2) { add(r.pos > 0 ? 1 : 0, g.x, q, s2); return; }
         }
-        if (s2.length >= 2) { add(0, g.x, q, [s2[0]]); add(1, g.x, q, [s2[s2.length - 1]]); return; }
+        if (s2.length >= 2) { add(0, g.x, q, soloPiano ? s2.slice(0, -1) : [s2[0]]); add(1, g.x, q, [s2[s2.length - 1]]); return; } // (en el piano suenan también las de en medio)
         if (g.sx === null) { const r = rests.find((r) => near(r.x, g.x)); if (r) add(r.pos > 0 ? 1 : 0, g.x, q, s2); else amb.push({ x: g.x, q, ns: s2, pref: -1 }); return; }
         // Una sola nota con plica y nadie al lado: en un unísono escrito con una sola plica cantan las dos voces.
         const restOther = rests.find((r) => near(r.x, g.x) && (g.up ? r.pos < 0.5 : r.pos > -0.5));
         if (restOther) add(g.up ? 0 : 1, g.x, q, s2); else amb.push({ x: g.x, q, ns: s2, pref: g.up ? 0 : 1 });
       });
-      rests.forEach((r) => { if (!two) add(0, r.x, r.q, null, r.w); else { if (r.pos > -0.5) add(0, r.x, r.q, null, r.w); if (r.pos < 0.5) add(1, r.x, r.q, null, r.w); } });
+      rests.forEach((r) => { if (!twoAt(r.x)) add(0, r.x, r.q, null, r.w); else { if (r.pos > -0.5) add(0, r.x, r.q, null, r.w); if (r.pos < 0.5) add(1, r.x, r.q, null, r.w); } });
       // Notas dudosas: van a la voz a la que aún le cabe en el compás; si cabe en las dos, unísono.
       const used = lanes.map((l) => { const m = {}; l.forEach((e) => { const b = barOf(e.x); m[b] = (m[b] || 0) + e.q; }); return m; });
       // 1.º la voz de su plica, si le cabe; si no, la otra. 2.º, con todo repartido, unísono donde quede hueco.
@@ -394,10 +421,31 @@ function analyse(pages, opts = {}) {
         if (fits(first, e)) place(first, e); else if (fits(second, e)) place(second, e); else place(first, e);
       });
       amb.forEach((e) => { const j = 1 - e.to[0]; if (fits(j, e) && !lanes[j].some((q) => near(q.x, e.x))) place(j, e); });
+      // Tresillos en una escaneada (no se lee el «3»): si al compás le sobra y la sobra es justo la de convertir en
+      // tresillos una tirada de figuras iguales (de corchea o menos) de 3, 6… notas, se convierten.
+      if (G.some((g) => g.font === 'omr')) lanes.forEach((lane) => {
+        const byBar = {};
+        lane.forEach((e) => { const b = barOf(e.x); (byBar[b] = byBar[b] || []).push(e); });
+        Object.keys(byBar).forEach((b) => {
+          const es = byBar[b].sort((p, q) => p.x - q.x), sum = es.reduce((a, e) => a + e.q, 0);
+          if (sum <= full + 0.01) return;
+          const runs = [];
+          es.forEach((e, j) => { const r = runs[runs.length - 1]; if (r && Math.abs(es[j - 1].q - e.q) < 1e-6 && e.q <= 0.5) r.push(e); else runs.push([e]); });
+          const ok = runs.filter((r) => r[0].q <= 0.5 && r.length >= 3 && r.length % 3 === 0 && Math.abs(r.length / 3 * r[0].q - (sum - full)) < 0.01);
+          if (ok.length === 1) ok[0].forEach((e) => { e.q = e.q * 2 / 3; });
+        });
+      });
+      // Compás en el que una de las dos voces no tiene nada escrito: calla lo que dura el compás en la otra
+      // (sin esto, sus notas siguientes se adelantaban a ese compás).
+      const sumIn = (l, b) => l.reduce((a, e) => a + (barOf(e.x) === b ? e.q : 0), 0);
       lanes.forEach((lane, i) => {
         const id = ids[i];
+        let lb = Math.min(...[].concat(...lanes).map((e) => barOf(e.x))) - 1; // (antes de la primera barra puede no haber nada: la clave)
         lane.sort((p, q) => p.x - q.x).forEach((e, j) => {
           if (j && near(lane[j - 1].x, e.x) && sp && Math.abs(lane[j - 1].x - e.x) < sp * 0.3) return;
+          const eb = barOf(e.x);
+          if (two) for (let b = lb + 1; b < eb; b++) { const o = Math.max(0, ...lanes.map((l) => sumIn(l, b))); timeOf[id] += o > 0 ? o : full; }
+          lb = Math.max(lb, eb);
           const bk = id + '|' + pi + ':' + si + ':' + bars.filter((b) => b < e.x).length; barSum[bk] = (barSum[bk] || 0) + e.q; if (e.ns || !e.w) barReal[bk] = true;
           const t = timeOf[id];
           if (e.ns) e.ns.forEach((n) => voices[id].push({ t, dur: e.q, midi: n.midi, name: n.name, d: n.d, acc: n.acc !== null, pg: pi, x: n.x, y: n.y, sp, sys: si, end: st.x1 }));
@@ -415,6 +463,135 @@ function analyse(pages, opts = {}) {
       evs.sort((p, q) => p.x - q.x);
       const cols = [];
       evs.forEach((e) => { const c = cols[cols.length - 1]; if (c && e.x - c.x0 < sp0 * 0.8) c.evs.push(e); else cols.push({ x0: e.x, evs: [e] }); });
+      // Sin voces que marquen el tiempo (piano solo): cada compás empieza en su barra y dura un compás (o dos, si no se
+      // vio la barra); dentro, tresillos si sobra justo lo de convertir una tirada de figuras iguales.
+      const solo = pianoCols, BX = solo ? accPend.map((a) => a.bars).sort((p, q) => q.length - p.length)[0] : [];
+      const barIx = (x) => BX.filter((b) => b < x - sp0 * 0.3).length;
+      if (solo) {
+        // Ritmo de cada compás (todos sus pentagramas a la vez). En cada pentagrama se busca una cadena de notas de
+        // izquierda a derecha que llene justo el compás (una detrás de otra): esas fijan su tiempo. Las demás (otra voz,
+        // la otra mano) van al tiempo de la nota fijada que tengan encima o debajo, o entre las dos fijadas de los lados
+        // según su sitio en el compás.
+        const F0 = beats * 4 / beatType, byBar = {};
+        accPend.forEach((a, ai) => {
+          const evs = [];
+          a.notes.filter((n) => n.midi !== undefined).forEach((n) => {
+            const e = evs.find((q) => !q.rest && (n.sx !== null ? q.sx === n.sx && q.up === n.up : q.sx === null && Math.abs(q.x - n.x) < a.sp * 0.5));
+            if (e) { e.ns.push(n); e.q = Math.min(e.q, n.q); } else evs.push({ x: n.x, q: n.q, sx: n.sx, up: n.up, ns: [n], a, ai });
+          });
+          a.rests.forEach((r) => evs.push({ x: r.x, q: r.q, rest: true, a, ai }));
+          evs.forEach((e) => { const b = barIx(e.x); byBar[b] = byBar[b] || {}; (byBar[b][ai] = byBar[b][ai] || []).push(e); });
+        });
+        const chainOf = (E, F, sp, x0) => { // x0: donde empieza el compás (la primera nota de todos sus pentagramas)
+          const m = E.length, st = E.map(() => new Map());
+          if (!m || E[0].x > (x0 === undefined ? E[0].x : x0) + sp * 1.5) return null;
+          E.forEach((e, i) => { if (e.x < E[0].x + sp * 0.8) st[i].set(0, { n: 1, prev: null }); });
+          let best = null;
+          for (let i = 0; i < m; i++) st[i].forEach((v, t) => {
+            const t2 = Math.round((t + E[i].q) * 1e4) / 1e4;
+            if (Math.abs(t2 - F) < 0.01) { if (!best || v.n > best.n) best = { n: v.n, i, t }; return; }
+            if (t2 > F) return;
+            for (let j = i + 1; j < m && j <= i + 12; j++) {
+              if (E[j].x < E[i].x + sp * 0.5) continue; // (a la vez que ella: no la sigue)
+              const o = st[j].get(t2);
+              if (!o || o.n < v.n + 1) st[j].set(t2, { n: v.n + 1, prev: [i, t] });
+            }
+          });
+          if (!best) return null;
+          const out = []; let cur = [best.i, best.t];
+          while (cur) { out.push({ e: E[cur[0]], t: cur[1] }); cur = st[cur[0]].get(cur[1]).prev; }
+          return out.reverse();
+        };
+        // Tresillos (en un escaneo no se lee el «3»): tiradas de figuras iguales (de corchea o menos) seguidas, por
+        // columnas, en grupos de tres. Se convierten si así la cadena del compás encaja más notas.
+        const runsOf = (E) => {
+          const C = [];
+          E.forEach((e) => { const c = C.find((q) => Math.abs(q.x - e.x) < e.a.sp * 0.5); if (c) { c.q = Math.min(c.q, e.q); c.es.push(e); } else C.push({ x: e.x, q: e.q, es: [e] }); });
+          const runs = [];
+          C.forEach((c, j) => { const r = runs[runs.length - 1]; if (r && Math.abs(C[j - 1].q - c.q) < 1e-6 && c.q <= 0.5 && !c.es.some((e) => e.rest)) r.push(c); else runs.push([c]); });
+          return runs.filter((r) => r[0].q <= 0.5 && r.length >= 3 && r.length % 3 === 0);
+        };
+        const triplets = (E, F) => {
+          const runs = runsOf(E), score = () => { const c = chainOf(E, F, E[0].a.sp); return c ? c.length : 0; };
+          if (!runs.length) return;
+          const set = (r, k) => r.forEach((c) => c.es.forEach((e) => { e.q = e.q0 * k; (e.ns || []).forEach((n) => { n.q = e.q; }); }));
+          E.forEach((e) => { e.q0 = e.q; });
+          let best = score(), pick = null;
+          [runs].concat(runs.length > 1 ? runs.map((r) => [r]) : []).forEach((rs) => { rs.forEach((r) => set(r, 2 / 3)); const v = score(); if (v > best) { best = v; pick = rs; } rs.forEach((r) => set(r, 1)); });
+          if (pick) pick.forEach((r) => set(r, 2 / 3));
+        };
+        let bar0 = sysStart;
+        const bis = Object.keys(byBar).map(Number).sort((a, b) => a - b), firstBi = bis[0];
+        // Un compás solo puede valer por dos (falta una barra) si es mucho más ancho que los otros del sistema.
+        const bw = (bi) => (bi > 0 && BX[bi] !== undefined ? BX[bi] - BX[bi - 1] : null), wsx = bis.map(bw).filter((w) => w).sort((a, b) => a - b), medW = wsx[wsx.length >> 1];
+        const wide = (bi) => { const w = bw(bi); return !w || !medW || wsx.length < 2 || w > medW * 1.6; };
+        // Compases sin nada leído entre barras (silencios de compás que no se vieron): cuentan un compás igual.
+        const xr = Math.max(...accPend.map((a) => a.st.x1)), lastBi = Math.max(bis[bis.length - 1], BX.filter((b) => b < xr - sp0 * 2).length);
+        for (let b = firstBi + 1; b <= lastBi; b++) if (!byBar[b]) bis.push(b);
+        bis.sort((a, b) => a - b);
+        bis.forEach((bi) => {
+          if (!byBar[bi]) {
+            accPend.forEach((a) => { const bk = a.k + 'p|' + pi + ':' + si + ':' + bi; barSum[bk] = F0; barLen[bk] = F0; barReal[bk] = 'acomp'; });
+            bar0 += F0;
+            return;
+          }
+          const per = byBar[bi], all = [].concat(...Object.values(per)).sort((p, q) => p.x - q.x);
+          let F = opts.pickup && isFirst && bi === firstBi ? opts.pickup : F0;
+          Object.values(per).forEach((E) => { E.sort((p, q) => p.x - q.x); triplets(E, F); });
+          // Cadenas: primero la del pentagrama con más notas fijadas; las de los demás, si no contradicen lo fijado.
+          const tryF = (FF) => {
+            const ch = Object.keys(per).map((ai) => ({ ai: +ai, c: chainOf(per[ai], FF, accPend[ai].sp, all[0].x) })).filter((x) => x.c).sort((p, q) => q.c.length - p.c.length);
+            const A = [], solved = {};
+            ch.forEach(({ ai, c }) => {
+              const sp = accPend[ai].sp;
+              const bad = c.some(({ e, t }) => A.some((p) => (Math.abs(p.x - e.x) < sp * 0.45 && Math.abs(p.t - t) > 0.01) || (p.x < e.x - sp * 0.8 && p.t > t + 0.01) || (p.x > e.x + sp * 0.8 && p.t < t - 0.01)));
+              if (bad) return;
+              c.forEach(({ e, t }) => { e.t = t; A.push({ x: e.x, t }); });
+              solved[ai] = true;
+            });
+            return { A: A.sort((p, q) => p.x - q.x), solved };
+          };
+          all.forEach((e) => { delete e.t; });
+          let { A, solved } = tryF(F);
+          if (!A.length && !(opts.pickup && isFirst && bi === firstBi) && wide(bi)) { all.forEach((e) => { delete e.t; }); const r2 = tryF(F * 2); if (r2.A.length) { A = r2.A; solved = r2.solved; F = F * 2; } else all.forEach((e) => { delete e.t; }); }
+          const xEnd = BX.filter((b) => b > all[all.length - 1].x)[0] || all[all.length - 1].x + sp0 * 2;
+          if (A.length) {
+            const grid = (a, b) => { const g = [a, b]; for (let k = Math.ceil(a * 4 - 1e-6); k / 4 <= b + 1e-6; k++) g.push(k / 4); for (let k = Math.ceil(a * 3 - 1e-6); k / 3 <= b + 1e-6; k++) g.push(k / 3); return g; };
+            all.forEach((e) => {
+              if (e.t !== undefined) return;
+              const sp = e.a.sp, near = A.filter((p) => Math.abs(p.x - e.x) < sp * 0.5).sort((p, q) => Math.abs(p.x - e.x) - Math.abs(q.x - e.x))[0];
+              if (near) { e.t = near.t; return; }
+              const L = A.filter((p) => p.x < e.x).pop() || { x: all[0].x, t: 0 }, R = A.filter((p) => p.x > e.x)[0] || { x: xEnd, t: F };
+              const dL = e.x - L.x, dR = R.x - e.x;
+              // Pegada a una de las dos y lejos de la otra: suena con ella (dos voces se desplazan para no chocar).
+              if (dR < sp * 1.8 && dL > dR * 2.5 && R.t < F) { e.t = R.t; return; }
+              if (dL < sp * 1.8 && dR > dL * 2.5) { e.t = L.t; return; }
+              const t = L.t + dL / Math.max(1, R.x - L.x) * (R.t - L.t);
+              e.t = grid(L.t, R.t).sort((p, q) => Math.abs(p - t) - Math.abs(q - t))[0];
+            });
+          } else {
+            // Nada cuadra: de izquierda a derecha, cada columna cuando acaba lo más corto que suena.
+            let cur = 0, ends = [], x0 = null;
+            all.forEach((e) => {
+              if (x0 !== null && e.x - x0 < sp0 * 0.8) { e.t = cur; ends.push(cur + e.q); return; }
+              const later = ends.filter((t) => t > cur + 1e-6);
+              cur = x0 === null ? 0 : later.length ? Math.min(...later) : cur;
+              x0 = e.x; e.t = cur; ends.push(cur + e.q); ends = ends.filter((t) => t > cur + 1e-6);
+            });
+            const nat = Math.max(...all.map((e) => e.t + e.q));
+            if (nat > F * 1.5 && wide(bi)) F = Math.round(nat / F) * F;
+          }
+          // Tirada de tres iguales que ha quedado a tercios de su figura (por la otra mano): tresillo.
+          Object.values(per).forEach((E) => runsOf(E).forEach((r) => { for (let k = 0; k + 2 < r.length; k += 3) { const g = r.slice(k, k + 3), q = g[0].q, ts = g.map((c) => c.es[0].t); if (ts.every((t) => t !== undefined) && Math.abs(ts[1] - ts[0] - q * 2 / 3) < 0.01 && Math.abs(ts[2] - ts[1] - q * 2 / 3) < 0.01) g.forEach((c) => c.es.forEach((e) => { e.q = q * 2 / 3; (e.ns || []).forEach((n) => { n.q = e.q; }); })); } }));
+          accPend.forEach((a, ai) => {
+            const E = per[ai] || [], bk = a.k + 'p|' + pi + ':' + si + ':' + bi;
+            barSum[bk] = !E.length || solved[ai] ? F : Math.max(...E.map((e) => e.t + e.q)); barLen[bk] = F; barReal[bk] = 'acomp';
+            E.forEach((e) => { if (e.ns) e.ns.forEach((n) => { const id = a.k + 'p'; voices[id] = voices[id] || []; voices[id].push({ t: bar0 + e.t, dur: e.q, midi: n.midi, name: n.name, pg: pi, x: n.x, y: n.y, sp: a.sp, sys: si, end: a.st.x1 }); }); });
+          });
+          bar0 += F;
+        });
+        Object.keys(timeOf).forEach((id) => { timeOf[id] = bar0; }); accPend.forEach((a) => { timeOf[a.k + 'p'] = bar0; });
+      } else {
       let cur = sysStart, ends = [];
       cols.forEach((c, ci) => {
         const known = c.evs.filter((e) => e.t !== undefined).map((e) => e.t), later = ends.filter((t) => t > cur + 1e-6);
@@ -422,6 +599,10 @@ function analyse(pages, opts = {}) {
         c.evs.forEach((e) => { ends.push(t + e.q); if (e.note) { const id = e.a.k + 'p'; voices[id] = voices[id] || []; voices[id].push({ t, dur: e.q, midi: e.note.midi, name: e.note.name, pg: pi, x: e.note.x, y: e.note.y, sp: e.a.sp, sys: si, end: e.a.st.x1 }); } });
         ends = ends.filter((x) => x > t + 1e-6); cur = t;
       });
+      // El piano que venía de sistemas sin voz (con su propio reloj) acaba con el sistema, como las voces.
+      const vEnd = Math.max(sysStart, ...Object.keys(timeOf).filter((id) => !/p$/.test(id)).map((id) => timeOf[id]));
+      accPend.forEach((a) => { if (timeOf[a.k + 'p'] !== undefined) timeOf[a.k + 'p'] = vEnd; });
+      }
     }
   }));
   Object.keys(voices).filter((id) => /p$/.test(id)).forEach((id) => voices[id].sort((a, b) => a.t - b.t || a.midi - b.midi));
@@ -528,7 +709,7 @@ function analyse(pages, opts = {}) {
   const v0 = Object.keys(voices).sort()[0], full = beats * 4 / beatType;
   const sums = Object.keys(barSum).filter((k) => k.startsWith(v0 + '|')).map((k) => barSum[k]);
   const pickup = sums.length && sums[0] < full - 0.01 ? sums[0] : 0;
-  return { barReal, first: first || '0:0', voices, key, beats, beatType, warn, barSum, ties, pickup, repeats: repeats.filter((r) => r.t !== null).map((r) => ({ t: +r.t.toFixed(4), type: r.type })), voltas: voltas.filter((v) => v.t0 !== null).map((v) => ({ n: v.n, t0: +v.t0.toFixed(4), t1: +v.t1.toFixed(4) })), fermatas: fermatas.sort((a, b) => a[0] - b[0]), rits: ritOut, tempos: tempoOut, saltos, dyn };
+  return { barReal, first: first || '0:0', voices, key, beats, beatType, warn, barSum, barLen, ties, pickup, repeats: repeats.filter((r) => r.t !== null).map((r) => ({ t: +r.t.toFixed(4), type: r.type })), voltas: voltas.filter((v) => v.t0 !== null).map((v) => ({ n: v.n, t0: +v.t0.toFixed(4), t1: +v.t1.toFixed(4) })), fermatas: fermatas.sort((a, b) => a[0] - b[0]), rits: ritOut, tempos: tempoOut, saltos, dyn };
 }
 
 // Tempo indicado en la primera página: número de metrónomo («q = 90») o palabra (Andante…). Si no hay, 80.
@@ -568,7 +749,7 @@ export function analyseAll(pages, opts = {}) {
 }
 
 // Versión del lector: si cambia, se vuelven a leer las partituras guardadas.
-export const VERSION = 14;
+export const VERSION = 15;
 
 // Nombres de las voces a partir del nombre de cada pentagrama (S., A., Veu 1, Piano…).
 const ABBR = [[/^(s|sop|soprano|soprani|tiples?)\.?$/i, 'Soprano'], [/^(a|c|alt|alto|contralt|contralto)\.?$/i, 'Contralto'], [/^(t|ten|tenor|tenore)\.?$/i, 'Tenor'], [/^(b|bs|bajo|baix|bass|basso|bar)\.?$/i, 'Bajo'], [/^(p|pno|piano)\.?$/i, 'Piano']];
@@ -649,8 +830,16 @@ export function summarize(pages, opts) {
   const voces = ids.map((id, i) => ({ nombre: nm[i], acomp: /p$/.test(id), notas: r.voices[id].filter((n) => !n.rest).map((n) => [Math.round(n.t * 10000) / 10000, Math.round(n.dur * 10000) / 10000, n.midi, n.pg + 1].concat(where(n))), matices: (r.dyn || {})[id] })).filter((v) => v.notas.length);
   if (!voces.length) return empty;
   // Dónde empieza cada compás (sirve aunque cambie el compás o haya anacrusa): según la voz con más compases.
-  const longest = ids.filter((id) => !/p$/.test(id)).map((id) => ks.filter((k) => k.indexOf(id + '|') === 0)).sort((a, b) => b.length - a.length)[0] || [];
+  // (mejor una del coro; pero si el coro entra tarde, p. ej. tras una introducción de piano, la que tenga casi todos)
+  const kOf = (id) => ks.filter((k) => k.indexOf(id + '|') === 0), all = ids.map(kOf).sort((a, b) => b.length - a.length), own = ids.filter((id) => !/p$/.test(id)).map(kOf).sort((a, b) => b.length - a.length);
+  let longest = (own[0] && all[0] && own[0].length >= all[0].length * 0.9 ? own[0] : all[0]) || [];
+  // Si esa voz no está en todos los sistemas (piano solo y luego voz y piano), sistema a sistema la que tenga más compases.
+  const sysK = (k) => k.slice(k.indexOf('|') + 1).split(':').slice(0, 2).join(':'), sysL = [...new Set(ks.map(sysK))], inL = new Set(longest.map(sysK));
+  if (sysL.some((q) => !inL.has(q))) {
+    const ownIds = new Set(ids.filter((id) => !/p$/.test(id)));
+    longest = [].concat(...sysL.map((q) => { const per = {}; ks.forEach((k) => { if (sysK(k) === q) { const id = k.slice(0, k.indexOf('|')); (per[id] = per[id] || []).push(k); } }); return Object.keys(per).sort((x, y) => per[y].length - per[x].length || ownIds.has(y) - ownIds.has(x))[0] ? per[Object.keys(per).sort((x, y) => per[y].length - per[x].length || ownIds.has(y) - ownIds.has(x))[0]] : []; }));
+  }
   const barras = [];
-  longest.reduce((t, k) => { barras.push(Math.round(t * 10000) / 10000); return t + r.barSum[k]; }, 0);
+  longest.reduce((t, k) => { barras.push(Math.round(t * 10000) / 10000); return t + (r.barLen && r.barLen[k] !== undefined ? r.barLen[k] : r.barSum[k]); }, 0);
   return { version: VERSION, barras, primerCompas: r.pickup ? 0 : 1, compas: [r.beats, r.beatType], anacrusa: r.pickup, repes: r.repeats, casillas: r.voltas, calderones: r.fermatas, rit: r.rits, metronomos: r.tempos, saltos: r.saltos, tempo, bpm: tempo.bpm, sistemas, fiable: ks.length ? Math.round(ok / ks.length * 100) : 0, voces };
 }

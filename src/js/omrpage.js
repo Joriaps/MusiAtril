@@ -63,6 +63,8 @@ export function analysePage(img) {
       if (!N || !N.tsBox || (H.tsBox && H.tsBox.x1 >= N.tsBox.x0 - s.sp * 0.5) || N.tsBox.x0 - H.h.dbg.ce > s.sp * 9) return;
       const t2 = timeSig(s, N.tsBox.x0 - s.sp * 1.5);
       if (t2 && Math.abs(t2.x0 - N.tsBox.x0) < s.sp * 1.5) Object.assign(H, head(s, H.h, t2));
+      // Si aquí no se reconoce (la «C» tocando otra cosa), lo que cae a su altura tampoco es nota: el compás es el mismo.
+      else if (!H.tsBox && N.tsBox.x0 - H.end < s.sp * 2.5 && N.tsBox.x1 > H.end) Object.assign(H, { end: N.tsBox.x1 + s.sp * 0.3, time: true, tsBot: N.tsBot });
     });
   });
   // Cambios de clave dentro del pentagrama, comparando con las claves de sol y de fa del principio de la página.
@@ -101,7 +103,9 @@ export function analysePage(img) {
   };
   heads = heads.filter((h) => (h.step > -2 && h.step < 10) || ledger(h));
   // Cabeza con plica arriba y abajo (dos voces en la misma nota): cada plica lleva sus barras.
-  heads.forEach((h) => { h.beams = countBeams(cl, h, st[h.staff].sp, bin, st[h.staff], met.line); if (h.up && h.dn) h.beamsDn = countBeams(cl, h, st[h.staff].sp, bin, st[h.staff], met.line, true); });
+  // (también las cabezas sin plica en su columna entre la nota y la punta: son del acorde aunque no se hayan unido)
+  const tipY = (h, v, up) => { const tip = up ? v.y0 : v.y1, ys = heads.filter((o) => o.up === v || o.dn === v || (o.staff === h.staff && !o.up && !o.dn && Math.abs(o.x - h.x) < st[h.staff].sp * 0.6 && (up ? o.y < h.y && o.y > tip : o.y > h.y && o.y < tip))).map((o) => o.y); return ys.length ? (up ? Math.min(...ys) : Math.max(...ys)) : h.y; };
+  heads.forEach((h) => { h.beams = countBeams(cl, h, st[h.staff].sp, bin, st[h.staff], met.line, false, h.up || h.dn ? tipY(h, h.up || h.dn, !!h.up) : h.y); if (h.up && h.dn) h.beamsDn = countBeams(cl, h, st[h.staff].sp, bin, st[h.staff], met.line, true); });
   const sm = findSmall(cl, cc, st, heads, verts), inMusic = (o) => o.x > hdr[o.staff].end + st[o.staff].sp * 0.2 && !inClef(o); // nada antes de clave, armadura y compás
   // Un «silencio» en la columna de un acorde, entre sus cabezas, o pegado a una blanca o redonda, es una cabeza mal
   // leída (pasa con la del medio de un acorde).

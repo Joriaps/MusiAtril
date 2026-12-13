@@ -62,6 +62,20 @@ export function findStaves(bin, met) {
     const used = new Set(), st = [];
     // Primero las de líneas más continuas (una línea adicional o una barra cruzan poco de la franja), luego las más regulares.
     cand.sort((a, b) => (b.dmin > a.dmin + 0.15 ? 1 : a.dmin > b.dmin + 0.15 ? -1 : a.dev - b.dev)).forEach((c) => { if ([0, 1, 2, 3, 4].some((j) => used.has(c.i + j))) return; [0, 1, 2, 3, 4].forEach((j) => used.add(c.i + j)); st.push(c.f); });
+    // Peine: donde la música es densa (barras de corchea, acordes) las líneas se empastan con ella y no salen como filas
+    // finas. Se prueban las cinco líneas a la vez con la separación de las que sí se ven: valen si las cinco tienen tinta
+    // a lo ancho de la franja (tome lo que tome entre medias).
+    const pk = (y) => { let m = 0; for (let d = -2; d <= 2; d++) { const t = Math.round(y) + d; if (t >= 0 && t < h && prof[t] > m) m = prof[t]; } return m; };
+    const combs = [];
+    for (let sp = S * 0.85; sp <= S * 1.15; sp += 0.5) for (let y = 0; y + sp * 4 < h; y++) {
+      let m = 1; for (let j = 0; j < 5 && m > 0.45; j++) m = Math.min(m, pk(y + j * sp));
+      if (m > 0.45) combs.push({ y, sp, m });
+    }
+    combs.sort((a, b) => b.m - a.m).forEach((c) => {
+      if (st.some((f) => f.ys[0] < c.y + c.sp * 4.5 && f.ys[4] > c.y - c.sp * 0.5)) return;
+      const ys = [0, 1, 2, 3, 4].map((j) => { const y0 = Math.round(c.y + j * c.sp); let a = 0, z = 0; for (let t = y0 - 2; t <= y0 + 2; t++) if (t >= 0 && t < h) { a += t * prof[t]; z += prof[t]; } return z ? a / z : y0; });
+      st.push({ x: (x0 + x1) / 2, ys, sp: (ys[4] - ys[0]) / 4, comb: true });
+    });
     strips.push(st.sort((a, b) => a.ys[0] - b.ys[0]));
   }
   // Enlazar: cada pentagrama es una cadena de fragmentos cuyas alturas casi coinciden franja a franja.
@@ -201,7 +215,7 @@ export function findHeads(cl, met, staves, bin) {
       for (let x = s.x0 + sp; x <= s.x1; x += 1) {
         const yTop = s.lineY(0, x), y = yTop + step * sp / 2;
         const full = ink(x - hw, y - hh, x + hw, y + hh);
-        let kind = null, score = 0;
+        let kind = null, score = 0, onLedger = false;
         // 1) ¿Hay una mancha con forma de cabeza (contorno de óvalo inclinado casi entero)?
         if (full > 0.22) { // las blancas de trazo fino tienen poca tinta
           const ring = ringOf(ink, x, y, 0.75);
@@ -211,10 +225,23 @@ export function findHeads(cl, met, staves, bin) {
             const inner = ink(x - hw * 0.32, y - hh * 0.35, x + hw * 0.32, y + hh * 0.35);
             if (inner > 0.8 && full > 0.7) { kind = 'llena'; score = full + ring; }
             else if (inner < 0.7 && (full > 0.42 || (ring >= 0.85 && inner < 0.35))) { kind = 'hueca'; score = ring + (1 - inner) * 0.5; }
-            if (kind) var innerInk = inner;
+            if ((kind === 'llena' || (!kind && full <= 0.7)) && (step < -1 || step > 9) && step % 2 === 0) {
+              // Blanca sobre una línea adicional: la línea la cruza por el centro. Sin contar sus filas (más tinta en la fila
+              // que lo ancho de una cabeza), el centro es blanco a medias; en una negra, lleno.
+              let n = 0, tot = 0;
+              const xl = Math.round(x - sp * 1.4), xr = Math.round(x + sp * 1.4);
+              for (let yy = Math.round(y - hh * 0.7); yy <= Math.round(y + hh * 0.7); yy++) {
+                let row = 0;
+                for (let xx = xl; xx <= xr; xx++) if (cl.b[yy * cl.w + xx]) row++;
+                if (row > sp * 1.3) continue;
+                for (let xx = Math.round(x - hw * 0.45); xx <= Math.round(x + hw * 0.45); xx++) { tot++; if (cl.b[yy * cl.w + xx]) n++; }
+              }
+              if (tot > hw * 0.9 * 4 && n / tot < 0.6) { if (kind === 'llena') score = ring + 0.4; kind = 'hueca'; score = ring + (1 - n / tot) * 0.5 - 0.1; onLedger = true; var ledgerInner = n / tot; }
+            }
+            if (kind) { var innerInk = onLedger ? ledgerInner : inner, ringV = ring; }
           } else if (ring >= 0.6 && full < 0.7 && !(sideL > 0.6 && sideR > 0.6)) {
             const inner = ink(x - hw * 0.32, y - hh * 0.35, x + hw * 0.32, y + hh * 0.35), wr = inner < 0.1 ? wideOf(inkB || ink, x, y) : 0; // (con las líneas: se borran justo donde la redonda las toca)
-            if (wr >= 0.9) { kind = 'hueca'; score = wr + (1 - inner) * 0.5 - 0.1; var innerInk = inner; }
+            if (wr >= 0.9) { kind = 'hueca'; score = wr + (1 - inner) * 0.5 - 0.1; var innerInk = inner, ringV = ring; }
           }
         }
         // 3) Blanca de trazo fino: en la imagen original el óvalo está entero; el centro, sin contar las líneas, es blanco.
@@ -229,16 +256,20 @@ export function findHeads(cl, met, staves, bin) {
               for (let xx = Math.round(x - hw * 0.35); xx <= Math.round(x + hw * 0.35); xx++) { tot++; if (bin.b[yy * bin.w + xx]) n++; }
             }
             const innerB = tot ? n / tot : 1, sideL = ink(x - hw * 1.9, y - hh * 0.4, x - hw * 1.2, y + hh * 0.4), sideR = ink(x + hw * 1.2, y - hh * 0.4, x + hw * 1.9, y + hh * 0.4);
-            if (tot >= 4 && innerB < 0.25 && !(sideL > 0.6 && sideR > 0.6)) { kind = 'hueca'; score = ring + (1 - innerB) * 0.5 - 0.05; var innerInk = innerB; }
+            if (tot >= 4 && innerB < 0.25 && !(sideL > 0.6 && sideR > 0.6)) { kind = 'hueca'; score = ring + (1 - innerB) * 0.5 - 0.05; var innerInk = innerB, ringV = ring; }
           }
         }
-        if (kind) { if (!best || score > best.score) best = { staff: si, step, x, y, kind, score, inner: innerInk }; if (best && x - best.x > sp * 0.9) { flush(); best = { staff: si, step, x, y, kind, score, inner: innerInk }; } }
+        if (kind) { if (!best || score > best.score) best = { staff: si, step, x, y, kind, score, inner: innerInk, ring: ringV, ledger: onLedger }; if (best && x - best.x > sp * 0.9) { flush(); best = { staff: si, step, x, y, kind, score, inner: innerInk, ring: ringV, ledger: onLedger }; } }
         else if (best && x - best.x > sp * 0.9) flush();
       }
       flush();
     }
   });
   // Una cabeza puede verse en dos pasos seguidos (entre línea y espacio): se queda la mejor.
+  // Negra entre dos blancas pegadas (arriba y abajo, de contorno más claro): es la tinta donde se tocan, no una nota.
+  const between = (h) => h.kind === 'llena' && [-1, 1].every((d) => heads.some((o) => o.staff === h.staff && o.kind === 'hueca' && o.step === h.step + d && Math.abs(o.x - h.x) < staves[h.staff].sp * 0.5 && o.ring > h.ring && o.inner < 0.3));
+  const cand = heads.filter((h) => !between(h));
+  heads.length = 0; cand.forEach((h) => heads.push(h));
   heads.sort((a, b) => b.score - a.score);
   const keep = [];
   heads.forEach((h) => { if (!keep.some((k) => k.staff === h.staff && Math.abs(k.x - h.x) < staves[h.staff].sp * 0.9 && Math.abs(k.y - h.y) < staves[h.staff].sp * 0.7)) keep.push(h); });
@@ -285,10 +316,22 @@ export function attachStems(heads, verts, staves, cl) {
     const v = g.up || g.dn;
     // (hacia donde va la plica y a menos de una octava: las letras de la canción, debajo, no son del acorde)
     const side = g.up ? g.y - h.y : h.y - g.y;
-    if (h.step < -4 || h.step > 11 || g.step < -4 || g.step > 11) return; // dentro del pentagrama o casi (no la letra)
+    if (h.step < -9 || h.step > 11 || g.step < -8 || g.step > 15) return; // (encima no hay letra: valen las de líneas adicionales) // dentro del pentagrama o casi (no la letra); la de la plica puede ir en sus líneas adicionales
     const tip = g.up ? v.y0 : v.y1;
     if (Math.abs(h.y - tip) < sp * 1.5) return; // en la punta de la plica: la plica sigue más allá de la última nota de un acorde
     if (side > sp * 0.3 && side < sp * 3.7 && h.y >= v.y0 - sp * 0.5 && h.y <= v.y1 + sp * 0.5 && hrun(h) < 2) { if (g.up) h.up = v; else h.dn = v; h.chord = true; }
+  });
+  // Segunda dentro de un acorde: la nota de al lado va al otro lado de la plica (a la derecha si la plica sube, a la
+  // izquierda si baja), pegada a ella y a un paso de altura de una nota del acorde.
+  heads.forEach((h) => {
+    if (h.up || h.dn) return;
+    const sp = staves[h.staff].sp;
+    heads.some((g) => {
+      if (g === h || g.staff !== h.staff || g.kind !== h.kind || Math.abs(g.step - h.step) !== 1 || g.chord2) return false;
+      if (g.dn && !g.up && g.x - h.x > sp * 0.8 && g.x - h.x < sp * 1.6 && g.dn.x - h.x > sp * 0.25 && g.dn.x - h.x < sp * 1.0) { h.dn = g.dn; h.chord = h.chord2 = true; return true; }
+      if (g.up && !g.dn && h.x - g.x > sp * 0.8 && h.x - g.x < sp * 1.6 && h.x - g.up.x > sp * 0.25 && h.x - g.up.x < sp * 1.0) { h.up = g.up; h.chord = h.chord2 = true; return true; }
+      return false;
+    });
   });
   const base = new Map();
   heads.forEach((h) => { if (h.up) { if (!base.has(h.up)) base.set(h.up, []); base.get(h.up).push(h); } });
@@ -303,8 +346,8 @@ export function attachStems(heads, verts, staves, cl) {
   heads.forEach((h) => { if (!h.up && !h.dn && tips.some((t) => Math.abs(t.x - h.x) < t.sp * 1.1 && Math.abs(t.y - h.y) < t.sp * 0.8)) h.fake = true; });
   if (true) {
     const tips2 = [];
-    heads.forEach((h) => { const v = h.up || h.dn; if (v) tips2.push({ x: v.x, y: h.up ? v.y0 : v.y1, d: h.up ? 1 : -1, sp: staves[h.staff].sp }); });
-    heads.forEach((h) => { if (h.kind === 'hueca' && !h.up && !h.dn && tips2.some((t) => h.x - t.x > 0 && h.x - t.x < t.sp * 1.3 && (h.y - t.y) * t.d > -t.sp * 0.3 && (h.y - t.y) * t.d < t.sp * 2.4)) h.fake = true; });
+    heads.forEach((h) => { const v = h.up || h.dn; if (v) tips2.push({ x: v.x, y: h.up ? v.y0 : v.y1, d: h.up ? 1 : -1, sp: staves[h.staff].sp, far: Math.abs(h.y - (h.up ? v.y0 : v.y1)) }); });
+    heads.forEach((h) => { if (h.kind === 'hueca' && !h.up && !h.dn && tips2.some((t) => h.x - t.x > 0 && h.x - t.x < t.sp * 1.3 && (h.y - t.y) * t.d > -t.sp * 0.3 && (h.y - t.y) * t.d < Math.max(t.sp * 2.4, t.far - t.sp * 0.9))) h.fake = true; }); // la cola del corchete se curva hasta cerca de la cabeza en plicas cortas
   }
   // Redonda (hueca sin plica): por encima y por debajo, blanco (anillo exterior); un silencio de negra o una letra es más alto.
   if (inkC) heads.forEach((h) => {
@@ -356,10 +399,13 @@ export function attachStems(heads, verts, staves, cl) {
       if (z - a > sp * 2.6 || (z - a > sp * 1.2 && stemAt(a) && stemAt(z))) { h.fake = true; return; }
     }
   });
+  // Hueca sin plica pegada a otra nota con plica a la misma altura: es un trozo de esa nota (o de su barra), no otra.
+  heads.forEach((h) => { if (h.kind === 'hueca' && !h.up && !h.dn && heads.some((g) => g !== h && !g.fake && g.staff === h.staff && (g.up || g.dn) && (g.step === h.step ? Math.abs(g.x - h.x) < staves[h.staff].sp * 1.1 : Math.abs(g.step - h.step) === 1 && g.kind === 'llena' && h.x > g.x && h.x - g.x < staves[h.staff].sp * 1.2))) h.fake = true; }); // (a un paso y a la derecha: la punta del corchete que baja hasta la cabeza)
   heads = heads.filter((h) => !h.fake);
   // Sin plica, solo dentro del pentagrama o en sus líneas adicionales cercanas (la letra de la canción queda fuera).
   // (una redonda puede ir lejos, sobre sus líneas adicionales: se comprueban después)
-  return heads.filter((h) => h.up || h.dn || (h.step >= -3 && h.step <= 11) || (h.kind === 'hueca' && h.step >= -6 && h.step <= 14));
+  // (la blanca leída sobre su línea adicional solo vale con plica: sin ella, en un escaneo flojo, puede ser otra cosa)
+  return heads.filter((h) => h.up || h.dn || (!h.ledger && ((h.step >= -3 && h.step <= 11) || (h.kind === 'hueca' && h.step >= -6 && h.step <= 14))));
 }
 
 // Formas sueltas (componentes conectados) de la imagen limpia.
@@ -587,9 +633,10 @@ export function keyByPattern(cl, s, clef, from, to) {
 // Una barra o un corchete mide unos 0,4–0,6 espacios de grueso; entre dos hay un hueco de 0,2–0,4.
 // Columnas a la derecha de la plica donde se busca el corchete fino (respaldo en la imagen con líneas).
 const FLAGCOLS = [0.35, 0.6, 0.85];
-export function countBeams(cl, h, sp, bin, s, T, down) {
+export function countBeams(cl, h, sp, bin, s, T, down, hy) { // hy: la cabeza del acorde más cerca de la punta
   const v = down ? h.dn : h.up || h.dn; if (!v) return 0;
   const up = !down && !!h.up, tip = up ? v.y0 : v.y1, { w, b } = cl;
+  if (hy === undefined) hy = h.y;
   // ¿Barra (la tinta sigue hacia otra plica) o corchete (se acaba enseguida)? Como en Audiveris, son cosas distintas.
   if (true) {
     const beamSide = (sg) => {
@@ -604,18 +651,29 @@ export function countBeams(cl, h, sp, bin, s, T, down) {
     };
     if (!beamSide(-1) && !beamSide(1)) {
       // Corchetes: lóbulos que cruzan unas columnas a la derecha de la plica (en dos, por si al borrar una línea se llevó un trozo).
-      const y0 = Math.round(tip + (up ? -sp * 0.1 : sp * 0.1)), lim = Math.min(sp * 2.8, Math.abs(h.y - tip) - sp * 0.65), y1 = Math.round(tip + (up ? lim : -lim)), stp = up ? 1 : -1;
+      const y0 = Math.round(tip + (up ? -sp * 0.1 : sp * 0.1)), lim = Math.min(sp * 2.8, Math.abs(hy - tip) - sp * 0.65), y1 = Math.round(tip + (up ? lim : -lim)), stp = up ? 1 : -1;
       let best = 0;
+      // El lóbulo de un corchete sale de la plica: unido a ella (un «3» de tresillo o un picado al lado, no) y fuera de
+      // las líneas del pentagrama (un resto de línea junto a la punta tampoco es corchete).
+      const joined = (x, y) => {
+        const x0 = Math.round(v.x - 3), y0b = Math.round(Math.min(tip, y) - sp * 0.6), y1b = Math.round(Math.max(tip, y) + sp * 0.6), seen = new Set(), q = [[x, y]];
+        while (q.length && seen.size < 4000) { const [a, c] = q.pop(), k = c * w + a; if (seen.has(k) || a < x0 || a > x || c < y0b || c > y1b || !b[k]) continue; seen.add(k); if (a <= v.x + 1) return true; q.push([a - 1, c], [a + 1, c], [a, c - 1], [a, c + 1]); }
+        return false;
+      };
+      const onLine = (y, x) => s && [0, 1, 2, 3, 4].some((i) => Math.abs(y - s.lineY(i, x)) <= T / 2 + 1);
       for (const f of [0.35]) { // probado: una segunda columna (0,6) empeora las escaneadas reales
         const x = Math.round(v.x + sp * f); if (x >= w) continue;
-        let n = 0, run = 0;
-        for (let y = y0; up ? y <= y1 : y >= y1; y += stp) { if (b[y * w + x]) run++; else { if (run >= Math.max(2, sp * 0.15)) n++; run = 0; } }
-        if (run >= Math.max(2, sp * 0.15)) n++;
+        let n = 0, run = 0, at = 0;
+        // (y que no siga al otro lado de la plica: un acento o una ligadura que la cruzan sí siguen)
+        const xl = Math.round(v.x - sp * 0.35), left = () => { for (let k = 0; k < run; k++) { const yy = at + (up ? k : -k); if (xl >= 0 && b[yy * w + xl]) return true; } return false; };
+        const end = (y) => { if (run >= Math.max(2, sp * 0.15) && !(run <= T + 2 && onLine(at + (up ? run / 2 : -run / 2), x)) && !left() && joined(x, at)) n++; };
+        for (let y = y0; up ? y <= y1 : y >= y1; y += stp) { if (b[y * w + x]) { if (!run) at = y; run++; } else { end(y); run = 0; } }
+        end(y1);
         best = Math.max(best, n);
       }
       // Corchete fino de pentagrama pequeño: al borrar las líneas se va casi entero. Se mira en la imagen con líneas,
       // saltando las filas de las líneas (ni cortan ni suman el tramo).
-      if (!best && bin && s) {
+      if (!best && bin && s && sp < 36) { // (en uno grande el corchete no se borra con las líneas: lo que salga aquí es otra cosa)
         // El corchete nace en la punta de la plica: se pide en al menos dos de tres columnas y empezando cerca de la punta
         // (una ligadura de expresión o la nota vecina también cruzan alguna columna, pero no así).
         const got = [];
@@ -658,6 +716,8 @@ export function findSmall(cl, cc, staves, heads, verts) {
     const si = staves.findIndex((s) => cx >= s.x0 && cx <= s.x1 && cy > s.lineY(0, cx) - s.sp * 2.6 && cy < s.lineY(4, cx) + s.sp * 2.6);
     if (si < 0) return;
     const s = staves[si], sp = s.sp, wd = (c.x1 - c.x0 + 1) / sp, ht = (c.y1 - c.y0 + 1) / sp, fill = c.n / ((c.x1 - c.x0 + 1) * (c.y1 - c.y0 + 1));
+    // Alteración ya leída (y borrada) con su nota justo a la derecha: no es un silencio.
+    if (c.acc && heads.some((h) => h.staff === si && h.x > c.x1 && h.x - c.x1 < sp * 3.5 && Math.abs(h.y - c.acc.y) < sp * 0.6)) return; // (varias alteraciones seguidas: la nota puede quedar más lejos)
     const step = (cy - s.lineY(0, cx)) / (sp / 2);
     // Puntillo: redondo y pequeño, a la derecha de una cabeza.
     const onLine = Math.abs(step / 2 - Math.round(step / 2)) * 2 < 0.45 && step > -1 && step < 9; // sobre una línea del pentagrama
@@ -683,6 +743,8 @@ export function findSmall(cl, cc, staves, heads, verts) {
     // Silencio de corchea: 1,2–2 espacios, con su bolita arriba.
     if (ht > 1.1 && ht <= 2.3 && wd > 0.5 && wd < 1.3 && step > 1 && step < 7 && fill > 0.18 && fill < 0.6) rests.push({ staff: si, x: c.x0, y: cy, kind: 0.5 });
   });
+  // Doble puntillo: el segundo, justo a la derecha del primero y a su altura.
+  cand.slice().forEach((d) => { const p = dots.find((q) => q.head && q.staff === d.staff && d.x - q.x > d.sp * 0.4 && d.x - q.x < d.sp * 1.3 && Math.abs(d.y - q.y) < d.sp * 0.3); if (p) { dots.push({ staff: d.staff, x: d.x, y: d.y, head: p.head }); cand.splice(cand.indexOf(d), 1); } });
   // Puntillo de un silencio (negra con puntillo, etc.): a su derecha, a media altura.
   cand.forEach((d) => { const r = rests.find((q) => q.staff === d.staff && d.x - q.x > d.sp * 0.5 && d.x - q.x < d.sp * 2.6 && Math.abs(d.y - q.y) < d.sp * 1.2); if (r) dots.push({ staff: d.staff, x: d.x, y: d.y, rest: r }); });
   return { dots, rests };
@@ -749,7 +811,7 @@ export function findAccidentals(cl, cc, staves, headerEnd) {
     }
     if (!kind) return;
     out.push({ staff: si, x: c.x0, x1: c.x1, y, kind });
-    erase.push(c);
+    erase.push(c); c.acc = { y, staff: si }; // (para que luego no se tome por un silencio)
   });
   // Borrarlas de la imagen limpia.
   erase.forEach((c) => { for (let y = c.y0; y <= c.y1; y++) for (let x = c.x0; x <= c.x1; x++) if (cc.lab[y * w + x] === c.id) b[y * w + x] = 0; });

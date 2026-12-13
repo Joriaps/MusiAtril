@@ -2,11 +2,12 @@
 // análisis musical que las digitales (music.js). Sin async/await: tiene que funcionar en iOS 10.
 import { analysePage, buildPage } from './omrpage.js';
 import { analyseAll, summarize, partAt } from './music.js';
+import { binarize, staffMetrics, findStaves } from './omr.js';
 
 // Imagen en gris de una página: la imagen escaneada más grande que lleva dentro (a su resolución original);
 // si no hay ninguna y estamos en un navegador, se dibuja la página en un lienzo.
 export function pageGray(pg, OPS) {
-  return rawImage(pg, OPS).then((r) => { const g = r.raw ? fromImage(r.raw) : r.gray; if (g) g.place = r.place; return g; });
+  return rawImage(pg, OPS).then((r) => { const g = r.raw ? fromImage(r.raw) : r.gray && shrink(r.gray); if (g) g.place = r.place; return g; });
 }
 // Dónde va la imagen dentro de la página (de 0 a 1): muchos escaneos dejan margen alrededor. Se sigue la matriz con la
 // que se pinta (sin giros: escaneos normales).
@@ -30,7 +31,9 @@ export function rawImage(pg, OPS) {
     }
     if (best && best.width * best.height > 250000) return { raw: best, place: placeOf(ol, OPS, at, pg.view || [0, 0, 1, 1]) };
     if (typeof document === 'undefined') return { gray: null };
-    return render(pg).then((gray) => ({ gray, place: { x: 0, y: 0, w: 1, h: 1 } }));
+    // Página dibujada: si el pentagrama sale pequeño se vuelve a dibujar más grande (más nítido que ampliar la imagen).
+    return render(pg, 1).then((gray) => { const f = SPT ? spFactor(gray) : 1; return f > 1.15 ? render(pg, f) : gray; })
+      .then((gray) => { gray.norm = true; return { gray, place: { x: 0, y: 0, w: 1, h: 1 } }; });
   });
 }
 export function fromImage(best) {
@@ -49,7 +52,24 @@ export let MAXW = 0; // probado: reducir pierde precisión (Lion 57 → 41 %) y 
 export let MINW = 1300;
 export function setMinW(v) { MINW = v; }
 export function setMaxW(v) { MAXW = v; }
-function shrink(im) {
+// Se mide la distancia entre líneas del pentagrama y se amplía la página para que sea de unos SPT píxeles: así todas las
+// reglas del lector (en píxeles) trabajan a la misma escala, venga el escaneo con la resolución que venga.
+export let SPT = 24, MAXPX = 3000; // probado: 24 px y 3000 de ancho (media 49,7 → 52,9 %; más escala apenas mejora y tarda más)
+export function setSpT(v, mx) { SPT = v; if (mx) MAXPX = mx; }
+function resize(im, f) {
+  const W = Math.round(im.w * f), H = Math.round(im.h * f), g = new Uint8Array(W * H);
+  for (let y = 0; y < H; y++) { const sy = Math.min(im.h - 1.001, Math.max(0, (y + 0.5) / f - 0.5)), y0 = Math.floor(sy), fy = sy - y0; for (let x = 0; x < W; x++) { const sx = Math.min(im.w - 1.001, Math.max(0, (x + 0.5) / f - 0.5)), x0 = Math.floor(sx), fx = sx - x0, i = y0 * im.w + x0; g[y * W + x] = (im.g[i] * (1 - fx) + im.g[i + 1] * fx) * (1 - fy) + (im.g[i + im.w] * (1 - fx) + im.g[i + im.w + 1] * fx) * fy; } }
+  return { w: W, h: H, g };
+}
+// Cuánto hay que ampliar: la distancia entre líneas es la mediana de los pentagramas encontrados (una portada sin
+// pentagramas no se amplía).
+export function spFactor(im) {
+  const bin = binarize(im), st = findStaves(bin, staffMetrics(bin)).map((q) => q.sp).sort((a, b) => a - b), sp = st.length >= 2 && st[st.length >> 1] >= 6 ? st[st.length >> 1] : 0, f = sp ? Math.min(4, SPT / sp, MAXPX / im.w) : 1;
+  return f;
+}
+export function shrink(im) {
+  if (im.norm) return im;
+  if (SPT) { const f = spFactor(im); return f > 1.15 ? resize(im, f) : im; }
   // Escaneos de muy poca resolución: se amplían al doble (interpolando) para que las líneas finas no desaparezcan.
   if (MINW && im.w < MINW) {
     const W = im.w * 2, H = im.h * 2, g = new Uint8Array(W * H);
@@ -62,8 +82,8 @@ function shrink(im) {
   return { w: W, h: H, g };
 }
 // Página dibujada (PDF sin imagen: p. ej. hecho con un programa que dibuja las notas como trazos).
-function render(pg) {
-  const v1 = pg.getViewport({ scale: 1 }), scale = Math.min(3, 2200 / v1.width), vp = pg.getViewport({ scale });
+function render(pg, k) {
+  const v1 = pg.getViewport({ scale: 1 }), scale = Math.min(3, 2200 / v1.width) * k, vp = pg.getViewport({ scale });
   const cv = document.createElement('canvas');
   cv.width = Math.round(vp.width); cv.height = Math.round(vp.height);
   const ctx = cv.getContext('2d');
@@ -118,11 +138,14 @@ export function bySystemPattern(As) {
   let fixed = 0, split = 0;
   As.forEach((A) => {
     if (!A.groups0) return;
-    const out = [];
+    const out = [], keep = new Set();
     A.groups0.forEach((g) => {
       const c = clefs(A, g);
       if (g.length === n) { out.push(g); if (near(c)) g.forEach((i, k) => { if (c[k] !== P[k]) { A.hdr[i].clef = P[k]; fixed++; } }); return; }
-      if (g.length < n) { out.push(g); return; }
+      // (voz y piano: un sistema entero aunque la obra empiece con el piano solo; el piano, al final y una sola vez)
+      const pp = (A.piano || []), onePiano = g.length > n && g.filter((i) => pp.indexOf(i) >= 0).length === 2 && pp.indexOf(g[g.length - 1]) >= 0 && pp.indexOf(g[g.length - 2]) >= 0;
+      if (onePiano) keep.add(g);
+      if (g.length < n || onePiano) { out.push(g); return; }
       // Grupo con varios sistemas: se cortan trozos del tamaño del patrón donde encaje.
       let k = 0, rest = [];
       while (k < g.length) {
@@ -136,8 +159,8 @@ export function bySystemPattern(As) {
     });
     // Trozos sueltos seguidos que juntos forman el patrón: un sistema. Y nada más largo que el patrón.
     const fin = [];
-    out.forEach((g) => { const prev = fin[fin.length - 1]; if (prev && prev.length < n && prev.length + g.length === n && near(clefs(A, prev.concat(g)))) { fin[fin.length - 1] = prev.concat(g); } else fin.push(g); });
-    A.groups0 = [].concat(...fin.map((g) => (g.length > n ? Array.from({ length: Math.ceil(g.length / n) }, (_, k) => g.slice(k * n, (k + 1) * n)) : [g])));
+    out.forEach((g) => { const prev = fin[fin.length - 1]; if (prev && prev.length < n && !keep.has(g) && prev.length + g.length === n && near(clefs(A, prev.concat(g)))) { fin[fin.length - 1] = prev.concat(g); } else fin.push(g); });
+    A.groups0 = [].concat(...fin.map((g) => (g.length > n && !keep.has(g) ? Array.from({ length: Math.ceil(g.length / n) }, (_, k) => g.slice(k * n, (k + 1) * n)) : [g])));
   });
   // La clave de sol con un 8 debajo (tenor) se confunde con la de sol: si en ese sitio del sistema aparece a menudo, va en todos.
   let g8 = 0;
