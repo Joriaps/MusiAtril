@@ -216,6 +216,7 @@ function analyse(pages, opts = {}) {
   const voices = {}; // id → [{t, dur, midi, name}]
   let key = 0, beats = opts.beats || 4, beatType = opts.beatType || 4, warn = []; const barSum = {}, repeats = [], voltas = [], barReal = {}, barLen = {}; // (barLen: lo que dura de verdad el compás, si no es lo que suma)
   const timeOf = {}; // tiempo acumulado por voz
+  const twoV = {}; // pentagramas del coro con dos voces (escaneadas)
   const barQ = {}; // compases que duran otra cosa (todas las voces coinciden: 5/8 entre 6/8…)
   const sysFull = {}; // lo que dura un compás en cada sistema (escaneadas: el compás puede cambiar de un número a otro)
   let first = null; // «página:sistema» del primer sistema con música
@@ -397,7 +398,7 @@ function analyse(pages, opts = {}) {
       // mal leída); conservan su nombre de voz.
       const asCols = accSet.has(kk) || (omrScore && !opts.voicesSeq);
       if (asCols) {
-        const seen = {}, aid = kk + (accSet.has(kk) ? 'p' : 'c');
+        const seen = {}, aid = kk + (accSet.has(kk) ? 'p' : 'a');
         // Primer compás del acompañamiento: su duración sirve para detectar la anacrusa.
         if (isFirst) {
           const cols = [];
@@ -510,6 +511,24 @@ function analyse(pages, opts = {}) {
         // la otra mano) van al tiempo de la nota fijada que tengan encima o debajo, o entre las dos fijadas de los lados
         // según su sitio en el compás.
         const F0 = beats * 4 / beatType, byBar = {};
+        // Dos voces en un pentagrama del coro (soprano y contralto juntas): plicas opuestas a la vez, o muchos acordes de
+        // una sola plica. Plica arriba, la de arriba; abajo, la de abajo; en un acorde de una plica, la nota más alta
+        // arriba y el resto abajo; sin plica (redonda), las dos. Una vez visto, el pentagrama sigue con dos voces.
+        accPend.forEach((a) => {
+          if (/p$/.test(a.id)) return;
+          const ns = a.notes.filter((n) => n.midi !== undefined), sp = a.sp;
+          const opp = ns.filter((n) => n.sx !== null && ns.some((m) => m.sx !== null && m.up !== n.up && Math.abs(m.x - n.x) < sp * 1.2)).length;
+          const cols = {}; ns.forEach((n) => { if (n.sx !== null) { const c = n.sx + ':' + n.up; cols[c] = (cols[c] || 0) + 1; } });
+          const ch = Object.values(cols), share = ch.length ? ch.filter((c) => c >= 2).length / ch.length : 0;
+          if (opp >= 2 || share >= 0.3) twoV[a.k] = true;
+        });
+        const voiceIds = (a, e, n) => {
+          if (/p$/.test(a.id) || !twoV[a.k]) return [a.id];
+          const lo = a.k + 'b';
+          if (e.sx === null || e.up === undefined) return [a.id, lo];
+          if (e.ns.length >= 2) return n.midi === Math.max(...e.ns.map((m) => m.midi)) ? [a.id] : [lo];
+          return e.up ? [a.id] : [lo];
+        };
         accPend.forEach((a, ai) => {
           const evs = [];
           a.notes.filter((n) => n.midi !== undefined).forEach((n) => {
@@ -652,7 +671,7 @@ function analyse(pages, opts = {}) {
                 barSum[kj] = !E.length || solved[ai] || !ev.length ? F0 : Math.max(...ev.map((e) => e.t + e.q)) - j * F0; barLen[kj] = F0; barReal[kj] = 'acomp';
               }
             } else { barSum[bk] = !E.length || solved[ai] ? F : Math.max(...E.map((e) => e.t + e.q)); barLen[bk] = F; barReal[bk] = 'acomp'; }
-            E.forEach((e) => { if (e.ns) e.ns.forEach((n) => { const id = a.id; voices[id] = voices[id] || []; voices[id].push({ t: bar0 + e.t, dur: e.q, midi: n.midi, name: n.name, pg: pi, x: n.x, y: n.y, sp: a.sp, sys: si, end: a.st.x1 }); }); });
+            E.forEach((e) => { if (e.ns) e.ns.forEach((n) => { voiceIds(a, e, n).forEach((id) => { voices[id] = voices[id] || []; voices[id].push({ t: bar0 + e.t, dur: e.q, midi: n.midi, name: n.name, pg: pi, x: n.x, y: n.y, sp: a.sp, sys: si, end: a.st.x1 }); }); }); });
           });
           bar0 += F;
         });
@@ -816,7 +835,7 @@ export function analyseAll(pages, opts = {}) {
 }
 
 // Versión del lector: si cambia, se vuelven a leer las partituras guardadas.
-export const VERSION = 23;
+export const VERSION = 24;
 
 // Nombres de las voces a partir del nombre de cada pentagrama (S., A., Veu 1, Piano…).
 const ABBR = [[/^(s|sop|soprano|soprani|tiples?)\.?$/i, 'Soprano'], [/^(a|c|alt|alto|contralt|contralto)\.?$/i, 'Contralto'], [/^(t|ten|tenor|tenore)\.?$/i, 'Tenor'], [/^(b|bs|bajo|baix|bass|basso|bar)\.?$/i, 'Bajo'], [/^(p|pno|piano)\.?$/i, 'Piano']];
