@@ -235,6 +235,17 @@ export function barsBySystem(r1, bar, OK) {
   });
   return out;
 }
+export function barsByVoices(r) {
+  const per = {}, out = {};
+  Object.keys(r.barSum).forEach((k) => { const b = k.slice(k.indexOf('|') + 1); (per[b] = per[b] || []).push(Math.round(r.barSum[k] * 4) / 4); });
+  Object.keys(per).forEach((b) => {
+    const F = r.sysFull[b.split(':').slice(0, 2).join(':')], v = per[b], c = {};
+    v.forEach((q) => { c[q] = (c[q] || 0) + 1; });
+    const q = +top(c, (a, b2) => c[b2] - c[a]);
+    if (c[q] >= 2 && c[q] >= v.length * 0.6 && Math.abs(q - F) > 0.01 && Math.abs(q - 2 * F) > 0.01 && Math.abs(q - F / 2) > 0.01 && q >= 1 && q <= 6 && Math.abs(q * 2 - Math.round(q * 2)) < 0.01) out[b] = q;
+  });
+  return out;
+}
 const meterOfBar = (q) => (q === 1.5 ? [3, 8] : q % 1 ? [Math.round(q * 2), 8] : [q, 4]);
 
 export function scoreFromAnalyses(As0) {
@@ -277,6 +288,11 @@ export function scoreFromAnalyses(As0) {
     if (!added) break;
     res = As.map((A, p) => buildPage(A, keys[p], flips, sysSize));
   }
+  // Como un músico: si en un compás casi todas las voces suman lo mismo, y no es lo del compás del sistema, ese compás
+  // dura eso (obras que alternan 5/8 y 6/8, un 2/4 suelto en un 4/4…). Nunca el doble ni la mitad (eso es una barra
+  // que no se vio o que sobra), y solo duraciones que existen.
+  const barQ = barsByVoices(analyseAll(pages(), opts));
+  if (Object.keys(barQ).length) opts.barQ = (pi, si, bi) => barQ[pi + ':' + si + ':' + bi];
   const s = summarize(pages(), opts);
   s.escaneada = true;
   return { s, key, keys, meter, meterOf, sysBar, res, flips, pat };

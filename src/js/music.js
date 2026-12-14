@@ -216,6 +216,7 @@ function analyse(pages, opts = {}) {
   const voices = {}; // id → [{t, dur, midi, name}]
   let key = 0, beats = opts.beats || 4, beatType = opts.beatType || 4, warn = []; const barSum = {}, repeats = [], voltas = [], barReal = {}, barLen = {}; // (barLen: lo que dura de verdad el compás, si no es lo que suma)
   const timeOf = {}; // tiempo acumulado por voz
+  const barQ = {}; // compases que duran otra cosa (todas las voces coinciden: 5/8 entre 6/8…)
   const sysFull = {}; // lo que dura un compás en cada sistema (escaneadas: el compás puede cambiar de un número a otro)
   let first = null; // «página:sistema» del primer sistema con música
   const ACC_RE = /piano|^p\.?$|pno|organ|òrgan|teclat|acomp|guit/i, accSet = new Set();
@@ -302,9 +303,15 @@ function analyse(pages, opts = {}) {
       const joined = P.V.filter((v) => v.x > st.x0 + sp && covers(v, st) && span2(v) && onLine(v.y0) && onLine(v.y1)).length >= 2;
       // Trozo de la barra del coro: cubre este pentagrama, sale de una de sus líneas y se corta en el hueco de la letra;
       // vale si en otros dos pentagramas del sistema, como poco, hay barra en la misma columna.
+      // Barra larga de fotocopia, borrada en sus puntas: cubre casi entero este pentagrama y otro del sistema (ninguna
+      // plica llega a tanto).
+      const most = (v, q) => (Math.min(v.y1, q.top) - Math.max(v.y0, q.bot)) / (q.top - q.bot);
+      // Barra de un solo pentagrama algo gruesa en las puntas (fotocopia): cubre el suyo entero y sobresale poco.
+      const own = (v) => !isStem(v) && covers(v, st) && Math.abs(v.y1 - st.top) < sp * 0.65 && Math.abs(v.y0 - st.bot) < sp * 0.65 && (!joined || aligned(v) || partner(v) || choir(v));
+      const multi = (v) => !isStem(v) && most(v, st) > 0.7 && sys.some((q) => q !== st && most(v, q) > 0.7);
       const choir = (v) => covers(v, st) && !isStem(v) && !inside(v.y0) && !inside(v.y1) && (onLine(v.y0) || onLine(v.y1)) &&
         sys.filter((q) => q !== st && P.V.some((w) => Math.abs(w.x - v.x) < sp * 0.4 && covers(w, q) && !isStem(w))).length >= 2;
-      const bars = P.V.filter((v) => v.x > st.x0 + sp * 2.5 && ((covers(v, st) && (span2(v) ? (onLine(v.y0) && onLine(v.y1)) || (!inside(v.y0) && !inside(v.y1) && !isStem(v)) : !isStem(v) && ((onLine(v.y0) && onLine(v.y1) && (!joined || aligned(v) || partner(v))) || (!inside(v.y0) && !inside(v.y1) && partner(v))))) || broken(v) || choir(v))).map((v) => v.x).sort((a, b) => a - b).filter((x, i, A) => !i || x - A[i - 1] > sp * 0.5);
+      const bars = P.V.filter((v) => v.x > st.x0 + sp * 2.5 && ((covers(v, st) && (span2(v) ? (onLine(v.y0) && onLine(v.y1)) || (!inside(v.y0) && !inside(v.y1) && !isStem(v)) : !isStem(v) && ((onLine(v.y0) && onLine(v.y1) && (!joined || aligned(v) || partner(v))) || (!inside(v.y0) && !inside(v.y1) && partner(v))))) || broken(v) || choir(v) || multi(v) || own(v))).map((v) => v.x).sort((a, b) => a - b).filter((x, i, A) => !i || x - A[i - 1] > sp * 0.5);
       const clefAt = (x) => { let c = null; clefs.forEach((q) => { if (q.x <= x) c = q; }); return c || clefs[0] || { c: 0x26 }; };
       const base = (c) => { const t = CLEF[c.c]; const d = t === 'F' ? 18 : t === 'C' ? 24 : t === 'G8' ? 23 : 30; return d + (c.oct ? 7 * c.oct : 0); };
       // Cambio de tonalidad a mitad de sistema: tras una barra, alteraciones sueltas (sin nota a su derecha) antes de la
@@ -565,6 +572,7 @@ function analyse(pages, opts = {}) {
           Object.keys(per).forEach((ai) => { const E = per[ai].sort((p, q) => p.x - q.x), sp = accPend[ai].sp, oth = [].concat(...Object.keys(per).filter((k) => k !== ai).map((k) => per[k])); if (oth.length && E.length > 1 && E[0].rest && !E[1].rest && E[1].x - E[0].x > sp * 2 && oth.every((o) => o.x - E[0].x > sp * 2.5)) E.shift(); if (!E.length) delete per[ai]; });
           const all = [].concat(...Object.values(per)).sort((p, q) => p.x - q.x);
           let F = opts.pickup && isFirst && bi === firstBi ? opts.pickup : F0;
+          const oq = opts.barQ && opts.barQ(pi, si, bi); if (oq) { F = oq; barQ[pi + ':' + si + ':' + bi] = oq; }
           Object.values(per).forEach((E) => { E.sort((p, q) => p.x - q.x); triplets(E, F); });
           // Cadenas: primero la del pentagrama con más notas fijadas; las de los demás, si no contradicen lo fijado.
           const tryF = (FF) => {
@@ -743,7 +751,7 @@ function analyse(pages, opts = {}) {
   const v0 = Object.keys(voices).sort()[0], full = sysFull[first] || beats * 4 / beatType;
   const sums = Object.keys(barSum).filter((k) => k.startsWith(v0 + '|')).map((k) => barSum[k]);
   const pickup = sums.length && sums[0] < full - 0.01 ? sums[0] : 0;
-  return { barReal, sysFull, first: first || '0:0', voices, key, beats, beatType, warn, barSum, barLen, ties, pickup, repeats: repeats.filter((r) => r.t !== null).map((r) => ({ t: +r.t.toFixed(4), type: r.type })), voltas: voltas.filter((v) => v.t0 !== null).map((v) => ({ n: v.n, t0: +v.t0.toFixed(4), t1: +v.t1.toFixed(4) })), fermatas: fermatas.sort((a, b) => a[0] - b[0]), rits: ritOut, tempos: tempoOut, saltos, dyn };
+  return { barReal, sysFull, barQ, first: first || '0:0', voices, key, beats, beatType, warn, barSum, barLen, ties, pickup, repeats: repeats.filter((r) => r.t !== null).map((r) => ({ t: +r.t.toFixed(4), type: r.type })), voltas: voltas.filter((v) => v.t0 !== null).map((v) => ({ n: v.n, t0: +v.t0.toFixed(4), t1: +v.t1.toFixed(4) })), fermatas: fermatas.sort((a, b) => a[0] - b[0]), rits: ritOut, tempos: tempoOut, saltos, dyn };
 }
 
 // Tempo indicado en la primera página: número de metrónomo («q = 90») o palabra (Andante…). Si no hay, 80.
@@ -783,7 +791,7 @@ export function analyseAll(pages, opts = {}) {
 }
 
 // Versión del lector: si cambia, se vuelven a leer las partituras guardadas.
-export const VERSION = 21;
+export const VERSION = 22;
 
 // Nombres de las voces a partir del nombre de cada pentagrama (S., A., Veu 1, Piano…).
 const ABBR = [[/^(s|sop|soprano|soprani|tiples?)\.?$/i, 'Soprano'], [/^(a|c|alt|alto|contralt|contralto)\.?$/i, 'Contralto'], [/^(t|ten|tenor|tenore)\.?$/i, 'Tenor'], [/^(b|bs|bajo|baix|bass|basso|bar)\.?$/i, 'Bajo'], [/^(p|pno|piano)\.?$/i, 'Piano']];
@@ -843,7 +851,7 @@ export function summarize(pages, opts) {
   const empty = { version: VERSION, voces: [] };
   if (!pages.some((P) => P.staves.length && P.glyphs.length)) return empty;
   const r = analyseAll(pages, opts), ids = Object.keys(r.voices).sort((a, b) => parseInt(a, 10) - parseInt(b, 10) || (a < b ? -1 : 1));
-  const full = r.beats * 4 / r.beatType, ks = Object.keys(r.barSum), fullOf = (k) => r.sysFull[k.slice(k.indexOf('|') + 1).split(':').slice(0, 2).join(':')] || full;
+  const full = r.beats * 4 / r.beatType, ks = Object.keys(r.barSum), fullOf = (k) => r.barQ[k.slice(k.indexOf('|') + 1)] || r.sysFull[k.slice(k.indexOf('|') + 1).split(':').slice(0, 2).join(':')] || full;
   const ok = ks.filter((k) => Math.abs(r.barSum[k] - fullOf(k)) < 0.01 || (r.pickup && k.endsWith('|' + r.first + ':0') && Math.abs(r.barSum[k] - r.pickup) < 0.01)).length;
   const nm = names(pages, ids, r.voices), tempo = tempoOf(pages.filter((P) => P.systems.length)[0] || pages[0], r.beats, r.beatType);
   // Dónde está cada nota en su página (de 0 a 1, desde arriba a la izquierda) y en qué sistema: para marcar por dónde

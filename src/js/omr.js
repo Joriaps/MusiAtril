@@ -185,6 +185,19 @@ export function findVerticals(cl, met) {
   return out.filter((v) => v.xb - v.xa + 1 <= met.space * 0.4 + (v.y1 - v.y0) * 0.008).map((v) => ({ x: (v.xa + v.xb) / 2, y0: v.y0, y1: v.y1, wd: v.xb - v.xa + 1 }));
 }
 
+// Fotocopia: una barra sale a trozos en la misma columna. Los trozos alineados con huecos de menos de 1,2 espacios
+// son la misma línea (dos plicas de pentagramas distintos quedan mucho más lejos). Las plicas ya asignadas no se tocan.
+export function joinPieces(verts, heads, met) {
+  const stem = new Set(); heads.forEach((h) => { if (h.up) stem.add(h.up); if (h.dn) stem.add(h.dn); });
+  const vs = verts.filter((v) => !stem.has(v)).sort((a, b) => a.y0 - b.y0), merged = [];
+  vs.forEach((v) => {
+    const o = merged.find((q) => Math.abs(q.x - v.x) <= Math.max(2, met.space * 0.2) && v.y0 - q.y1 > 0 && v.y0 - q.y1 <= met.space * 1.2);
+    if (o) { o.x = (o.x * (o.y1 - o.y0) + v.x * (v.y1 - v.y0)) / (o.y1 - o.y0 + v.y1 - v.y0); o.y1 = Math.max(o.y1, v.y1); o.wd = Math.max(o.wd, v.wd); o.parts = (o.parts || 1) + 1; }
+    else merged.push(v.parts ? v : Object.assign(v, {}));
+  });
+  return verts.filter((v) => stem.has(v)).concat(merged);
+}
+
 // Cabezas de nota en las posiciones posibles de cada pentagrama (líneas, espacios y adicionales).
 // bin: imagen original con líneas (las blancas de trazo fino se pierden al borrar las líneas: se buscan aquí).
 export function findHeads(cl, met, staves, bin) {

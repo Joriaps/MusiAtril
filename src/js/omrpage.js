@@ -1,6 +1,6 @@
 // Convierte lo que ve el lector óptico en la estructura de página del lector digital (music.js),
 // con los pentagramas «enderezados»: cada símbolo se mide respecto a las líneas de su pentagrama en su columna.
-import { binarize, staffMetrics, findStaves, removeStaffLines, findVerticals, findHeads, attachStems, countBeams, components, staffHeader2, keyByPattern, findSmall, groupSystems, groupSystems2, findAccidentals, findArcs, findTies, readTimeBottom, clefTemplate, findClefChanges } from './omr.js';
+import { binarize, staffMetrics, findStaves, removeStaffLines, findVerticals, joinPieces, findHeads, attachStems, countBeams, components, staffHeader2, keyByPattern, findSmall, groupSystems, groupSystems2, findAccidentals, findArcs, findTies, readTimeBottom, clefTemplate, findClefChanges } from './omr.js';
 
 const KEYPOS = { G: { s: [0, 3, -1, 2, 5, 1, 4], f: [4, 1, 5, 2, 6, 3, 7] }, F: { s: [2, 5, 1, 4, 7, 3, 6], f: [6, 3, 7, 4, 8, 5, 9] }, C: { s: [1, 4, 0, 3, 6, 2, 5], f: [5, 2, 6, 3, 7, 4, 8] } };
 const CLEFC = { G: 0x26, F: 0x3F, C: 0x42, G8: 0x56 };
@@ -79,8 +79,9 @@ export function analysePage(img) {
   const inClef = (o) => clefs.some((c) => { const sp = st[c.staff].sp; return c.staff === o.staff && o.x > c.x - sp * 0.3 && o.x < c.x1 + sp * (c.clef === 'F' ? 1.1 : 0.3) && (o.y === undefined || (o.y > c.y0 - sp * 0.5 && o.y < c.y1 + sp * 0.5)); });
   // Alteraciones delante de las notas: se reconocen y se borran antes de buscar cabezas.
   const accs = findAccidentals(cl, cc, st, hdr.map((h) => h.end)).filter((a) => !inClef(a));
-  const verts = findVerticals(cl, met);
+  let verts = findVerticals(cl, met);
   let heads = attachStems(findHeads(cl, met, st, bin), verts, st, cl);
+  verts = joinPieces(verts, heads, met); // (barras de fotocopia a trozos: una línea)
   hdr.forEach((hd, i) => {
     const sp = st[i].sp, near = heads.filter((h) => h.staff === i && h.x > hd.end - sp * 0.5 && h.x < hd.end + sp * 4.2);
     const up = near.filter((h) => h.step >= 0 && h.step <= 4), dn = near.filter((h) => h.step >= 4 && h.step <= 8);
