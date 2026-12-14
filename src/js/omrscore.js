@@ -261,7 +261,7 @@ export function scoreFromAnalyses(As0) {
   const keys = keysBySystem(As, key);
   res = As.map((A, p) => buildPage(A, keys[p], null, sysSize));
   const pages = () => res.map((R) => R.page);
-  const r1 = analyseAll(pages(), { beats: 4, beatType: 4 }), cnt = {};
+  const r1 = analyseAll(pages(), { beats: 4, beatType: 4, voicesSeq: true }), cnt = {}; // (el compás, con lo que suma cada voz leída nota a nota: sin ajustar a nada)
   Object.keys(r1.barSum).forEach((k) => { const q = Math.round(r1.barSum[k] * 4) / 4; cnt[q] = (cnt[q] || 0) + 1; });
   // Solo compases que existen (en negras): 3/8, 2/4, 3/4, 4/4, 9/8, 5/4, 6/4 o 12/8.
   const OK = [1.5, 2, 3, 4, 4.5, 5, 6];
@@ -281,7 +281,7 @@ export function scoreFromAnalyses(As0) {
   const opts = { beats: meter[0], beatType: meter[1], meterOf };
   const flips = new Set();
   for (let it = 0; it < 2; it++) {
-    const r = analyseAll(pages(), opts);
+    const r = analyseAll(pages(), Object.assign({}, opts, { voicesSeq: true })); // (blancas y negras corregidas por lo que suma cada voz nota a nota)
     let added = 0;
     const fullOf = (pi, i) => { const P = res[pi].page, si = P.systems.findIndex((sy) => sy.indexOf(P.staves[i]) >= 0); return r.sysFull[pi + ':' + si] || full; };
     fixByRhythm(res, r, fullOf).forEach((x) => { if (!flips.has(x)) { flips.add(x); added++; } });
@@ -291,7 +291,7 @@ export function scoreFromAnalyses(As0) {
   // Como un músico: si en un compás casi todas las voces suman lo mismo, y no es lo del compás del sistema, ese compás
   // dura eso (obras que alternan 5/8 y 6/8, un 2/4 suelto en un 4/4…). Nunca el doble ni la mitad (eso es una barra
   // que no se vio o que sobra), y solo duraciones que existen.
-  const barQ = barsByVoices(analyseAll(pages(), opts));
+  const barQ = barsByVoices(analyseAll(pages(), Object.assign({}, opts, { voicesSeq: true })));
   if (Object.keys(barQ).length) opts.barQ = (pi, si, bi) => barQ[pi + ':' + si + ':' + bi];
   const s = summarize(pages(), opts);
   s.escaneada = true;
