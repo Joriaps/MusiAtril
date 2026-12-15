@@ -79,7 +79,8 @@ export function playerPanel(view, o) {
     sc.hayExpr = !!((sc.calderones || []).length || (sc.rit || []).length || (sc.metronomos || []).length || sc.voces.some((v) => v.matices && v.matices.length));
     // Notas con su sitio en la página, en orden: para la marca de por dónde va y para elegir compás tocando.
     sc.pts = [];
-    sc.voces.forEach((v, vi) => v.notas.forEach((n) => { if (n.length > 6 && n[6] >= 0) sc.pts.push([n[0], n[0] + n[1], n[4], n[5], n[3], n[6], vi]); }));
+    // (una nota ligada lleva también dónde está cada nota a la que se liga: su punto sale al llegar allí)
+    sc.voces.forEach((v, vi) => v.notas.forEach((n) => { if (n.length > 6 && n[6] >= 0) { sc.pts.push([n[0], n[0] + n[1], n[4], n[5], n[3], n[6], vi]); (n[7] || []).forEach((c) => { if (c[4] >= 0) sc.pts.push([c[0], n[0] + n[1], c[2], c[3], c[1], c[4], vi]); }); } }));
     sc.pts.sort((a, b) => a[0] - b[0]);
     sc.pv = sc.voces.map((v, vi) => sc.pts.filter((n) => n[6] === vi));
     sc.maxDur = sc.voces.reduce((m, v) => v.notas.reduce((x, n) => Math.max(x, n[1]), m), 1);

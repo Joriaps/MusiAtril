@@ -1060,6 +1060,40 @@ export function findTies(bin, staves, heads, met, arcs) {
       break;
     }
   });
+  // Ligadura que sigue en el sistema siguiente: desde la última nota del pentagrama hasta su final, una curva fina por
+  // debajo o por encima (music.js la une con la primera nota igual del sistema siguiente).
+  staves.forEach((s, si) => {
+    const sp = s.sp, hs = heads.filter((h) => h.staff === si).sort((p, q) => p.x - q.x), h1 = hs[hs.length - 1];
+    if (!h1 || h1.x < s.x1 - sp * 6) return;
+    if (arcs.concat(out).some((a) => a.staff === si && a.x1 > h1.x)) return;
+    const last = hs.filter((h) => Math.abs(h.x - h1.x) < sp * 0.6);
+    for (const h of last) {
+      const xa = Math.round(h.x + sp * 0.6), xz = Math.round(s.x1 - sp * 0.4);
+      if (xz - xa < sp * 0.8) continue;
+      let done = false;
+      for (const dir of [1, -1]) {
+        const prof = [];
+        for (let x = xa; x <= xz; x++) {
+          let row = null;
+          for (let d = Math.round(sp * 0.3); d <= Math.round(sp * 1.4); d++) {
+            const y = Math.round(h.y + dir * d);
+            if (y < 1 || y >= H - 1 || !b[y * w + x] || onLine(s, x, y)) continue;
+            let a = y, z = y; while (a > 0 && b[(a - 1) * w + x] && !onLine(s, x, a - 1)) a--; while (z < H - 1 && b[(z + 1) * w + x] && !onLine(s, x, z + 1)) z++; // (sin contar la línea que toca)
+            row = { y, t: z - a + 1 }; break;
+          }
+          prof.push(row);
+        }
+        const got = prof.filter(Boolean);
+        if (got.length < prof.length * 0.5 || med(got.map((r) => r.t)) > sp * 0.35 || got.filter((r) => r.t <= sp * 0.6).length < got.length * 0.8) continue;
+        let smooth = 0, pairs = 0;
+        for (let i = 1; i < prof.length; i++) if (prof[i] && prof[i - 1]) { pairs++; if (Math.abs(prof[i].y - prof[i - 1].y) <= Math.max(3, sp * 0.25)) smooth++; }
+        if (!pairs || smooth < pairs * 0.85 || Math.abs(med(got.map((r) => r.y)) - h.y) < sp * 0.5) continue;
+        out.push({ staff: si, x0: xa, x1: xz, y: med(got.map((r) => r.y)), sag: dir, tie: true });
+        done = true; break;
+      }
+      if (done) break;
+    }
+  });
   return out;
 }
 

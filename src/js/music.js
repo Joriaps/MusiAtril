@@ -374,7 +374,7 @@ function analyse(pages, opts = {}) {
         const dots = G.filter((g) => g.c === 0x2E && g.x > h.x + h.w * 0.8 && g.x < h.x + h.w + sp * 2.2 && Math.abs(g.y - h.y) < sp * (g.font === 'omr' ? 0.75 : 0.6) && dotOwner(g) === h).reduce((cols, g) => (cols.some((x) => Math.abs(x - g.x) < sp * 0.4) ? cols : cols.concat([g.x])), []).length; // doble puntillo = dos columnas
         const acc = G.filter((g) => ACC[g.c] !== undefined && !g.keysig && g.x < h.x && h.x - g.x < sp * 3.5 && Math.abs(g.y - h.y) < sp * 0.35).pop();
         const bar = bars.filter((b) => b < h.x).length;
-        const mk = (stem, isUp) => { let q = dur(stem, isUp); if (dots) q *= dots === 1 ? 1.5 : 1.75; return { x: h.x, clap: h.c === CLAP, d, step, q, up: isUp, sx: stem ? stem.x : null, sy0: stem ? stem.y0 : 0, sy1: stem ? stem.y1 : 0, acc: acc ? ACC[acc.c] : null, bar, y: h.y }; };
+        const mk = (stem, isUp) => { let q = dur(stem, isUp); if (dots) q *= dots === 1 ? 1.5 : 1.75; return { x: h.x, cx: h.x + (h.w || 0) / 2, clap: h.c === CLAP, d, step, q, up: isUp, sx: stem ? stem.x : null, sy0: stem ? stem.y0 : 0, sy1: stem ? stem.y1 : 0, acc: acc ? ACC[acc.c] : null, bar, y: h.y }; };
         if (up.length && dn.length) return [mk(up[0], true), mk(dn[0], false)];
         if (up.length) return [mk(up[0], true)];
         if (dn.length) return [mk(dn[0], false)];
@@ -495,7 +495,7 @@ function analyse(pages, opts = {}) {
           lb = Math.max(lb, eb);
           const bk = id + '|' + pi + ':' + si + ':' + bars.filter((b) => b < e.x).length; barSum[bk] = (barSum[bk] || 0) + e.q; if (e.ns || !e.w) barReal[bk] = true;
           const t = timeOf[id];
-          if (e.ns) e.ns.forEach((n) => voices[id].push({ t, dur: e.q, midi: n.midi, name: n.name, d: n.d, acc: n.acc !== null, pg: pi, x: n.x, y: n.y, sp, sys: si, end: st.x1 }));
+          if (e.ns) e.ns.forEach((n) => voices[id].push({ t, dur: e.q, midi: n.midi, name: n.name, d: n.d, acc: n.acc !== null, pg: pi, x: n.x, cx: n.cx, y: n.y, sp, sys: si, end: st.x1 }));
           else voices[id].push({ t, dur: e.q, rest: true, w: e.w, pg: pi, sys: si, x: e.x, y: i ? st.bot - sp * 1.5 : st.top + sp * 1.5 });
           timeOf[id] = t + e.q;
         });
@@ -680,7 +680,7 @@ function analyse(pages, opts = {}) {
                 barSum[kj] = !E.length || solved[ai] || !ev.length ? F0 : Math.max(...ev.map((e) => e.t + e.q)) - j * F0; barLen[kj] = F0; barReal[kj] = 'acomp';
               }
             } else { barSum[bk] = !E.length || solved[ai] ? F : Math.max(...E.map((e) => e.t + e.q)); barLen[bk] = F; barReal[bk] = 'acomp'; }
-            E.forEach((e) => { if (e.ns) e.ns.forEach((n) => { voiceIds(a, e, n).forEach((id) => { voices[id] = voices[id] || []; voices[id].push({ t: bar0 + e.t, dur: e.q, midi: n.midi, name: n.name, pg: pi, x: n.x, y: n.y, sp: a.sp, sys: si, end: a.st.x1 }); }); }); });
+            E.forEach((e) => { if (e.ns) e.ns.forEach((n) => { voiceIds(a, e, n).forEach((id) => { voices[id] = voices[id] || []; voices[id].push({ t: bar0 + e.t, dur: e.q, midi: n.midi, name: n.name, pg: pi, x: n.x, cx: n.cx, y: n.y, sp: a.sp, sys: si, end: a.st.x1 }); }); }); });
           });
           bar0 += F;
         });
@@ -690,7 +690,7 @@ function analyse(pages, opts = {}) {
       cols.forEach((c, ci) => {
         const known = c.evs.filter((e) => e.t !== undefined).map((e) => e.t), later = ends.filter((t) => t > cur + 1e-6);
         const t = known.length ? Math.min(...known) : ci === 0 ? sysStart : later.length ? Math.min(...later) : cur;
-        c.evs.forEach((e) => { ends.push(t + e.q); if (e.note) { const id = e.a.id; voices[id] = voices[id] || []; voices[id].push({ t, dur: e.q, midi: e.note.midi, name: e.note.name, pg: pi, x: e.note.x, y: e.note.y, sp: e.a.sp, sys: si, end: e.a.st.x1 }); } });
+        c.evs.forEach((e) => { ends.push(t + e.q); if (e.note) { const id = e.a.id; voices[id] = voices[id] || []; voices[id].push({ t, dur: e.q, midi: e.note.midi, name: e.note.name, pg: pi, x: e.note.x, cx: e.note.cx, y: e.note.y, sp: e.a.sp, sys: si, end: e.a.st.x1 }); } });
         ends = ends.filter((x) => x > t + 1e-6); cur = t;
       });
       // El piano que venía de sistemas sin voz (con su propio reloj) acaba con el sistema, como las voces.
@@ -707,11 +707,13 @@ function analyse(pages, opts = {}) {
     v.forEach((n) => {
       let prev = null;
       for (let j = out.length - 1; j >= 0 && j >= out.length - 12; j--) if (!out[j].rest && (out[j].midi === n.midi || (n.d !== undefined && out[j].d === n.d && !n.acc && Math.abs(out[j].midi - n.midi) <= 2))) { prev = out[j]; break; }
-      if (prev && !prev.rest && !n.rest && Math.abs(prev.t + prev.dur - n.t) < 0.01) {
+      // (de un sistema al siguiente, en una escaneada, puede haber hueco: el sistema empieza cuando acaba la voz más larga)
+      const cross = prev && (prev.pg !== n.pg || prev.sys !== n.sys) && omrScore && n.t > prev.t + prev.dur - 0.01 && out[out.length - 1] === prev && !out.some((o) => o.pg === n.pg && o.sys === n.sys);
+      if (prev && !prev.rest && !n.rest && (Math.abs(prev.t + prev.dur - n.t) < 0.01 || cross)) {
         const arcs = pages[prev.pg].arcs, sp = prev.sp;
         const same = prev.pg === n.pg && prev.sys === n.sys && arcs.some((a) => a.x0 > prev.x - sp * 0.5 && a.x0 < prev.x + sp * 3 && a.x1 > n.x - sp * 2.5 && a.x1 < n.x + sp * 1.5 && Math.abs(a.y - prev.y) < sp * 2.2);
         const over = (prev.pg !== n.pg || prev.sys !== n.sys) && arcs.some((a) => a.x0 > prev.x - sp * 0.5 && a.x0 < prev.x + sp * 3 && a.x1 > prev.end - sp * 3 && Math.abs(a.y - prev.y) < sp * 2.2);
-        if (same || over) { prev.dur += n.dur; prev.tied = (prev.tied || 0) + 1; ties++; return; }
+        if (same || over) { prev.dur += n.dur; prev.tied = (prev.tied || 0) + 1; prev.cont = (prev.cont || []).concat([n], n.cont || []); ties++; return; }
       }
       out.push(n);
     });
@@ -844,7 +846,7 @@ export function analyseAll(pages, opts = {}) {
 }
 
 // Versión del lector: si cambia, se vuelven a leer las partituras guardadas.
-export const VERSION = 26;
+export const VERSION = 27;
 
 // Nombres de las voces a partir del nombre de cada pentagrama (S., A., Veu 1, Piano…).
 const ABBR = [[/^(s|sop|soprano|soprani|tiples?)\.?$/i, 'Soprano'], [/^(a|c|alt|alto|contralt|contralto)\.?$/i, 'Contralto'], [/^(t|ten|tenor|tenore)\.?$/i, 'Tenor'], [/^(b|bs|bajo|baix|bass|basso|bar)\.?$/i, 'Bajo'], [/^(p|pno|piano)\.?$/i, 'Piano']];
@@ -921,8 +923,11 @@ export function summarize(pages, opts) {
     }
     return sysIdx[k];
   };
-  const where = (n) => { const P = pages[n.pg], b = P && P.box; return b && n.x !== undefined ? [r3((n.x - b.x0) / b.w), r3((b.top - n.y) / b.h), sysOf(n.pg, n.sys)] : []; };
-  const voces = ids.map((id, i) => ({ nombre: nm[i], acomp: /p$/.test(id), notas: r.voices[id].filter((n) => !n.rest).map((n) => [Math.round(n.t * 10000) / 10000, Math.round(n.dur * 10000) / 10000, n.midi, n.pg + 1].concat(where(n))), matices: (r.dyn || {})[id] })).filter((v) => v.notas.length);
+  // (x: el centro de la cabeza, donde va el punto del reproductor)
+  const where = (n) => { const P = pages[n.pg], b = P && P.box, x = n.cx !== undefined ? n.cx : n.x; return b && n.x !== undefined ? [r3((x - b.x0) / b.w), r3((b.top - n.y) / b.h), sysOf(n.pg, n.sys)] : []; };
+  // Nota ligada: también dónde está cada nota ligada que sigue (su punto sale al llegar a ella).
+  const conts = (n) => { const c = (n.cont || []).map((q) => { const w = where(q); return w.length ? [Math.round(q.t * 10000) / 10000, q.pg + 1].concat(w) : null; }).filter(Boolean); return c.length ? [c] : []; };
+  const voces = ids.map((id, i) => ({ nombre: nm[i], acomp: /p$/.test(id), notas: r.voices[id].filter((n) => !n.rest).map((n) => { const w = where(n); return [Math.round(n.t * 10000) / 10000, Math.round(n.dur * 10000) / 10000, n.midi, n.pg + 1].concat(w, w.length ? conts(n) : []); }), matices: (r.dyn || {})[id] })).filter((v) => v.notas.length);
   if (!voces.length) return empty;
   // Dónde empieza cada compás (sirve aunque cambie el compás o haya anacrusa): según la voz con más compases.
   // (mejor una del coro; pero si el coro entra tarde, p. ej. tras una introducción de piano, la que tenga casi todos)
