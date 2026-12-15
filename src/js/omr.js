@@ -221,6 +221,7 @@ export function joinPieces(verts, heads, met) {
 // Cabezas de nota en las posiciones posibles de cada pentagrama (líneas, espacios y adicionales).
 // bin: imagen original con líneas (las blancas de trazo fino se pierden al borrar las líneas: se buscan aquí).
 export function findHeads(cl, met, staves, bin) {
+  const HOLE = typeof globalThis.OMR_HOLE === 'number' ? globalThis.OMR_HOLE : 0.9;
   const ink = integral(cl), inkB = bin ? integral(bin) : null, heads = [];
   staves.forEach((s, si) => {
     const sp = s.sp, hw = sp * 0.62, hh = sp * 0.36;
@@ -308,6 +309,23 @@ export function findHeads(cl, met, staves, bin) {
   heads.sort((a, b) => b.score - a.score);
   const keep = [];
   heads.forEach((h) => { if (!keep.some((k) => k.staff === h.staff && Math.abs(k.x - h.x) < staves[h.staff].sp * 0.9 && Math.abs(k.y - h.y) < staves[h.staff].sp * 0.7)) keep.push(h); });
+  // Fotocopia gruesa: el tóner casi tapa el hueco de la blanca, pero le queda algo de papel en el centro; el de una negra
+  // está tapado del todo. (Sobre la cabeza ya elegida: así no cambia cuál gana, solo si es hueca. Fuera las de línea
+  // adicional: al borrarla queda una raya blanca por el centro también en las negras; ahí se mira la imagen con líneas,
+  // sin contar las filas de la línea.)
+  const innerLedger = (h) => {
+    if (!bin) return 1;
+    const sp = staves[h.staff].sp, hw = sp * 0.62, hh = sp * 0.36, xl = Math.round(h.x - sp * 1.4), xr = Math.round(h.x + sp * 1.4);
+    let n = 0, tot = 0;
+    for (let yy = Math.round(h.y - hh * 0.7); yy <= Math.round(h.y + hh * 0.7); yy++) {
+      let row = 0;
+      for (let xx = xl; xx <= xr; xx++) if (bin.b[yy * bin.w + xx]) row++;
+      if (row > sp * 1.3) continue; // (fila de la línea: más tinta que lo ancho de una cabeza)
+      for (let xx = Math.round(h.x - hw * 0.32); xx <= Math.round(h.x + hw * 0.32); xx++) { tot++; if (bin.b[yy * bin.w + xx]) n++; }
+    }
+    return tot >= 4 ? n / tot : 1;
+  };
+  keep.forEach((h) => { if (h.kind === 'llena') { h.innerB = innerLedger(h); if (h.innerB < HOLE) h.kind = 'hueca'; } });
   return keep.sort((a, b) => a.staff - b.staff || a.x - b.x);
 }
 
