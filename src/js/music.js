@@ -217,6 +217,7 @@ function analyse(pages, opts = {}) {
   let key = 0, beats = opts.beats || 4, beatType = opts.beatType || 4, warn = []; const barSum = {}, repeats = [], voltas = [], barReal = {}, barLen = {}; // (barLen: lo que dura de verdad el compás, si no es lo que suma)
   const timeOf = {}; // tiempo acumulado por voz
   const twoV = {}; // pentagramas del coro con dos voces (escaneadas)
+  const tsBar = {}; // compases que empiezan con un cambio de compás a mitad de sistema (escaneadas)
   const barQ = {}; // compases que duran otra cosa (todas las voces coinciden: 5/8 entre 6/8…)
   const sysFull = {}; // lo que dura un compás en cada sistema (escaneadas: el compás puede cambiar de un número a otro)
   let first = null; // «página:sistema» del primer sistema con música
@@ -284,7 +285,10 @@ function analyse(pages, opts = {}) {
       const multi = (v) => !isStem(v) && most(v, st) > 0.7 && sys.some((q) => q !== st && most(v, q) > 0.7);
       const choir = (v) => covers(v, st) && !isStem(v) && !inside(v.y0) && !inside(v.y1) && (onLine(v.y0) || onLine(v.y1)) &&
         sys.filter((q) => q !== st && P.V.some((w) => Math.abs(w.x - v.x) < sp * 0.4 && covers(w, q) && !isStem(w))).length >= 2;
-      const bars = P.V.filter((v) => v.x > st.x0 + sp * 2.5 && ((covers(v, st) && (span2(v) ? (onLine(v.y0) && onLine(v.y1)) || (!inside(v.y0) && !inside(v.y1) && !isStem(v)) : !isStem(v) && ((onLine(v.y0) && onLine(v.y1) && (!joined || aligned(v) || partner(v))) || (!inside(v.y0) && !inside(v.y1) && partner(v))))) || broken(v) || choir(v) || multi(v) || own(v))).map((v) => v.x).sort((a, b) => a - b).filter((x, i, A) => !i || x - A[i - 1] > sp * 0.5);
+      // Corchete de corchea: trozo corto pegado a la derecha de una plica, dentro de su altura (en el coro las corcheas van
+      // alineadas en todas las voces y parecía una barra).
+      const stems = P.V.filter(isStem), flag = (v) => v.y1 - v.y0 < sp * 2.8 && stems.some((w) => w !== v && v.x - w.x > 0 && v.x - w.x < sp * 1.3 && v.y1 <= w.y1 + sp * 0.8 && v.y0 >= w.y0 - sp);
+      const bars = P.V.filter((v) => v.x > st.x0 + sp * 2.5 && !flag(v) && ((covers(v, st) && (span2(v) ? (onLine(v.y0) && onLine(v.y1)) || (!inside(v.y0) && !inside(v.y1) && !isStem(v)) : !isStem(v) && ((onLine(v.y0) && onLine(v.y1) && (!joined || aligned(v) || partner(v))) || (!inside(v.y0) && !inside(v.y1) && partner(v))))) || broken(v) || choir(v) || multi(v) || own(v))).map((v) => v.x).sort((a, b) => a - b).filter((x, i, A) => !i || x - A[i - 1] > sp * 0.5);
       barsMemo.set(st, bars);
       return bars;
     };
@@ -321,12 +325,17 @@ function analyse(pages, opts = {}) {
           if (v.length && v.some((q) => q.w > 1.2)) repeats.push({ pg: pi, sys: si, x, type: v.reduce((a, q) => a + q.x, 0) / v.length < x ? 'start' : 'end' });
         });
       }
-      const bars0 = staffBars(st, k);
+      // Barra que solo ve este pentagrama, cuando los demás del sistema (dos o más, todos con barras) no tienen nada ahí:
+      // es una plica sin cabeza leída o el corchete del sistema. Lo mismo lo que queda a la izquierda del inicio del sistema.
+      const oth0 = sys.filter((q) => q !== st).map((q) => staffBars(q, sys.indexOf(q)));
+      const x0s = sys.map((q) => q.x0).sort((p, q) => p - q), sx0 = Math.max(st.x0, x0s[Math.floor(x0s.length / 2)]);
+      const bars0 = staffBars(st, k).filter((x) => x > sx0 + sp * 2.5 && !(oth0.length >= 2 && oth0.every((b) => b.length) && !oth0.some((b) => b.some((y) => Math.abs(y - x) < sp * 0.6))));
       // Barra que casi todos los demás pentagramas del sistema tienen a la misma altura y este no (fotocopia, trazo
       // tapado): también es suya, si en ese sitio no tiene una nota.
-      const oth = sys.filter((q) => q !== st).map((q) => staffBars(q, sys.indexOf(q))), need = Math.max(2, Math.ceil(oth.length * 0.6));
+      const oth = oth0, need = Math.max(2, Math.ceil(oth.length * 0.6));
       const extra = [...new Set([].concat(...oth))].filter((x) => x > st.x0 + sp * 2.5 && x < st.x1 - sp && oth.filter((b) => b.some((y) => Math.abs(y - x) < sp * 0.5)).length >= need && !bars0.some((y) => Math.abs(y - x) < sp * 0.6) && !heads.some((h) => Math.abs(h.x - x) < sp * 0.6));
       const bars = bars0.concat(extra).sort((a, b) => a - b).filter((x, i, A) => !i || x - A[i - 1] > sp * 0.5);
+      (st.ts || []).forEach((x) => { tsBar[pi + ':' + si + ':' + bars.filter((b) => b < x).length] = true; });
       const clefAt = (x) => { let c = null; clefs.forEach((q) => { if (q.x <= x) c = q; }); return c || clefs[0] || { c: 0x26 }; };
       const base = (c) => { const t = CLEF[c.c]; const d = t === 'F' ? 18 : t === 'C' ? 24 : t === 'G8' ? 23 : 30; return d + (c.oct ? 7 * c.oct : 0); };
       // Cambio de tonalidad a mitad de sistema: tras una barra, alteraciones sueltas (sin nota a su derecha) antes de la
@@ -795,7 +804,7 @@ function analyse(pages, opts = {}) {
   const v0 = Object.keys(voices).sort()[0], full = sysFull[first] || beats * 4 / beatType;
   const sums = Object.keys(barSum).filter((k) => k.startsWith(v0 + '|')).map((k) => barSum[k]);
   const pickup = sums.length && sums[0] < full - 0.01 ? sums[0] : 0;
-  return { barReal, sysFull, barQ, first: first || '0:0', voices, key, beats, beatType, warn, barSum, barLen, ties, pickup, repeats: repeats.filter((r) => r.t !== null).map((r) => ({ t: +r.t.toFixed(4), type: r.type })), voltas: voltas.filter((v) => v.t0 !== null).map((v) => ({ n: v.n, t0: +v.t0.toFixed(4), t1: +v.t1.toFixed(4) })), fermatas: fermatas.sort((a, b) => a[0] - b[0]), rits: ritOut, tempos: tempoOut, saltos, dyn };
+  return { barReal, sysFull, barQ, tsBar, first: first || '0:0', voices, key, beats, beatType, warn, barSum, barLen, ties, pickup, repeats: repeats.filter((r) => r.t !== null).map((r) => ({ t: +r.t.toFixed(4), type: r.type })), voltas: voltas.filter((v) => v.t0 !== null).map((v) => ({ n: v.n, t0: +v.t0.toFixed(4), t1: +v.t1.toFixed(4) })), fermatas: fermatas.sort((a, b) => a[0] - b[0]), rits: ritOut, tempos: tempoOut, saltos, dyn };
 }
 
 // Tempo indicado en la primera página: número de metrónomo («q = 90») o palabra (Andante…). Si no hay, 80.
@@ -835,7 +844,7 @@ export function analyseAll(pages, opts = {}) {
 }
 
 // Versión del lector: si cambia, se vuelven a leer las partituras guardadas.
-export const VERSION = 24;
+export const VERSION = 25;
 
 // Nombres de las voces a partir del nombre de cada pentagrama (S., A., Veu 1, Piano…).
 const ABBR = [[/^(s|sop|soprano|soprani|tiples?)\.?$/i, 'Soprano'], [/^(a|c|alt|alto|contralt|contralto)\.?$/i, 'Contralto'], [/^(t|ten|tenor|tenore)\.?$/i, 'Tenor'], [/^(b|bs|bajo|baix|bass|basso|bar)\.?$/i, 'Bajo'], [/^(p|pno|piano)\.?$/i, 'Piano']];

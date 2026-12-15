@@ -242,7 +242,9 @@ export function barsByVoices(r) {
     const F = r.sysFull[b.split(':').slice(0, 2).join(':')], v = per[b], c = {};
     v.forEach((q) => { c[q] = (c[q] || 0) + 1; });
     const q = +top(c, (a, b2) => c[b2] - c[a]);
-    if (c[q] >= 2 && c[q] >= v.length * 0.6 && Math.abs(q - F) > 0.01 && Math.abs(q - 2 * F) > 0.01 && Math.abs(q - F / 2) > 0.01 && q >= 1 && q <= 6 && Math.abs(q * 2 - Math.round(q * 2)) < 0.01) out[b] = q;
+    // (tras un cambio de compás escrito a mitad de sistema, el compás puede durar la mitad o el doble)
+    const [p0, s0, i0] = b.split(':').map(Number), ts = Object.keys(r.tsBar || {}).some((t) => { const [p2, s2, i2] = t.split(':').map(Number); return p2 === p0 && s2 === s0 && i2 <= i0; });
+    if (c[q] >= 2 && c[q] >= v.length * 0.6 && Math.abs(q - F) > 0.01 && (ts || (Math.abs(q - 2 * F) > 0.01 && Math.abs(q - F / 2) > 0.01)) && q >= 1 && q <= 6 && Math.abs(q * 2 - Math.round(q * 2)) < 0.01) out[b] = q;
   });
   return out;
 }

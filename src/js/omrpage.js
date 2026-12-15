@@ -78,7 +78,7 @@ export function analysePage(img) {
   // Lo que cae dentro de una de esas claves (y de los puntos de la de fa) no es nota, silencio ni alteración.
   const inClef = (o) => clefs.some((c) => { const sp = st[c.staff].sp; return c.staff === o.staff && o.x > c.x - sp * 0.3 && o.x < c.x1 + sp * (c.clef === 'F' ? 1.1 : 0.3) && (o.y === undefined || (o.y > c.y0 - sp * 0.5 && o.y < c.y1 + sp * 0.5)); });
   // Alteraciones delante de las notas: se reconocen y se borran antes de buscar cabezas.
-  const accs = findAccidentals(cl, cc, st, hdr.map((h) => h.end)).filter((a) => !inClef(a));
+  let accs = findAccidentals(cl, cc, st, hdr.map((h) => h.end)).filter((a) => !inClef(a));
   let verts = findVerticals(cl, met);
   let heads = attachStems(findHeads(cl, met, st, bin), verts, st, cl);
   verts = joinPieces(verts, heads, met); // (barras de fotocopia a trozos: una línea)
@@ -124,7 +124,7 @@ export function analysePage(img) {
   // Un «silencio» en la columna de un acorde, entre sus cabezas, o pegado a una blanca o redonda, es una cabeza mal
   // leída (pasa con la del medio de un acorde).
   const inChord = (r) => { const s = st[r.staff], col = heads.filter((h) => h.staff === r.staff && !h.fake && Math.abs(h.x - r.x) < s.sp * 1.2); if (col.some((h) => h.kind === 'hueca' && Math.abs(h.x - r.x) < s.sp * 0.8 && Math.abs(h.y - r.y) < s.sp * 2)) return true; if (col.length < 2) return false; const ys = col.map((h) => h.y); return r.y > Math.min.apply(null, ys) - s.sp * 0.3 && r.y < Math.max.apply(null, ys) + s.sp * 0.3; };
-  const dots = sm.dots.filter(inMusic), rests = sm.rests.filter((r) => inMusic(r) && !(r.y !== undefined && inChord(r)));
+  let dots = sm.dots.filter(inMusic), rests = sm.rests.filter((r) => inMusic(r) && !(r.y !== undefined && inChord(r)));
   let groups0 = groupSystems2(cl, st, verts, heads);
   // Sin clave a la vista, o el pentagrama se ve empezar mucho más tarde que los demás (lo leído al principio no es la
   // clave): la de la misma voz en otro sistema igual de la página o, si no, la que se repite cada tantos pentagramas.
@@ -217,6 +217,23 @@ export function analysePage(img) {
     if (g[g.length - 1] !== i + 1 || piano.indexOf(i) >= 0 || n < Math.max(2, barsOf(i) * 0.5)) return;
     if (g.slice(0, -2).every((k) => k + 1 >= st.length || spans(k) <= 1)) piano.push(i, i + 1);
   });
+  // Cambio de compás a mitad de sistema: justo tras una barra, las dos cifras llenando el pentagrama de la línea de
+  // arriba a la de abajo, a la misma altura en otro pentagrama del sistema. Lo que cae dentro no son notas (si no, el
+  // «2/4» se leía como un acorde en todas las voces).
+  const tsMid = [];
+  st.forEach((s, i) => {
+    const sp = s.sp, seen = [];
+    verts.filter((v) => v.x > hdr[i].end + sp && v.y0 <= s.lineY(0, v.x) + sp * 0.4 && v.y1 >= s.lineY(4, v.x) - sp * 0.4).forEach((v) => {
+      const t = timeSig(s, v.x + sp * 0.2);
+      if (!t || t.c || t.x0 < v.x || t.x0 - v.x > sp * 2.5 || seen.some((q) => Math.abs(q.x0 - t.x0) < sp)) return;
+      seen.push(t); tsMid.push({ staff: i, x0: t.x0, x1: t.x1, bar: v.x, bot: readTimeBottom(bin, s, t, met.line) });
+    });
+  });
+  const tsOk = tsMid.filter((t) => { const g = groups0.find((x) => x.indexOf(t.staff) >= 0) || [t.staff]; return tsMid.some((o) => o !== t && o.staff !== t.staff && g.indexOf(o.staff) >= 0 && Math.abs(o.x0 - t.x0) < st[t.staff].sp * 1.5); });
+  if (tsOk.length) {
+    const inTs = (o) => tsOk.some((t) => { const sp = st[t.staff].sp; return t.staff === o.staff && o.x > Math.min(t.x0 - sp * 0.4, t.bar + sp * 0.3) && o.x < t.x1 + sp * 0.4; });
+    heads = heads.filter((h) => !inTs(h)); rests = rests.filter((r) => !inTs(r)); dots = dots.filter((d) => !inTs(d)); accs = accs.filter((a) => !inTs(a));
+  }
   let arcs = findArcs(cl, cc, st, heads).filter((a) => inMusic({ x: a.x1, staff: a.staff }));
   arcs = arcs.concat(findTies(bin, st, heads, met, arcs));
   // Coro de cuatro en sol, sol, sol, fa: el tercero es el tenor y suena una octava más grave aunque no lleve el 8.
@@ -229,7 +246,7 @@ export function analysePage(img) {
   if (period >= 4) st.forEach((q, i) => { if (highAsAlto(i) && cf(i) === 'G' && cf(i - 1) === 'G' && cf(i - 2) === 'G' && cf(i + 1) === 'F' && (i < 3 || cf(i - 3) === 'F') && piano.indexOf(i) < 0 && piano.indexOf(i - 1) < 0) hdr[i].clef = 'G8'; });
   // Pentagramas por sistema según las claves, si su patrón no es todo igual (sol, sol, sol con 8, fa…).
   const sysPeriod = period && new Set(hdr.slice(0, period).map((h) => h.clef)).size > 1 ? period : 0;
-  return { st, hdr, clefs, accs, verts, heads, dots, rests, groups0, piano, arcs, sysPeriod, byPeriod, w: img.w, h: img.h, place: img.place };
+  return { st, hdr, clefs, accs, verts, heads, dots, rests, groups0, piano, arcs, sysPeriod, byPeriod, tsMid: tsOk, w: img.w, h: img.h, place: img.place };
 }
 // Caja de la página en coordenadas de la imagen (y virtual = −fila), contando el margen alrededor del escaneo.
 function pageBox(A) {
@@ -285,7 +302,7 @@ export function buildPage(A, keyVote, flips, sysSize) {
   });
   // Cambios de clave: desde ahí, las notas de ese pentagrama se leen con la nueva.
   (A.clefs || []).forEach((c) => G(CLEFC[c.clef], c.x, V0[c.staff] - st[c.staff].sp * 2, c.staff, c.x1 - c.x));
-  vst.forEach((v, i) => { v.tag = 'clave ' + hdr[i].clef; });
+  vst.forEach((v, i) => { v.tag = 'clave ' + hdr[i].clef; const ts = (A.tsMid || []).filter((t) => t.staff === i).map((t) => t.x0); if (ts.length) v.ts = ts; });
   let groups = A.groups0;
   if (sysSize > 1 && !A.byPeriod) groups = [].concat(...groups.map((g) => (!g.sure && g.length > sysSize && g.length % sysSize === 0 ? Array.from({ length: g.length / sysSize }, (_, k) => g.slice(k * sysSize, (k + 1) * sysSize)) : [g])));
   // Trozos de sistema seguidos (no se vio la línea que los une) que juntos forman uno completo con las mismas claves

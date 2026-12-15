@@ -45,10 +45,20 @@ function lineYOf(fr) {
 }
 export function findStaves(bin, met) {
   const { w, h, b } = bin, S = met.space, N = Math.max(6, Math.round(w / (S * 12))), sw = Math.floor(w / N);
+  // Página torcida (escaneo o foto): la inclinación que deja las líneas más nítidas en la proyección; con ella se suma
+  // cada franja (si no, en una franja ancha una línea inclinada se reparte en varias filas y no se ve).
+  const cols = []; for (let x = 0; x < w; x += 8) { const ys = []; for (let y = 0; y < h; y++) if (b[y * w + x]) ys.push(y); cols.push({ x, ys }); }
+  const pr = new Int32Array(h);
+  const sharp = (sl) => { pr.fill(0); const xm = w / 2; cols.forEach((c) => { const d = Math.round(sl * (c.x - xm)); c.ys.forEach((y) => { const yy = y - d; if (yy >= 0 && yy < h) pr[yy]++; }); }); let q = 0; for (let y = 0; y < h; y++) q += pr[y] * pr[y]; return q; };
+  let slope = 0, bq = sharp(0);
+  for (let sl = -0.03; sl <= 0.0301; sl += 0.005) { const q = sharp(sl); if (q > bq) { bq = q; slope = sl; } }
+  const c0 = slope; for (let sl = c0 - 0.004; sl <= c0 + 0.0041; sl += 0.001) { const q = sharp(sl); if (q > bq) { bq = q; slope = sl; } }
+  if (Math.abs(slope) < 0.008) slope = 0; // (menos de medio grado: como recta)
   const strips = [];
   for (let k = 0; k < N; k++) {
-    const x0 = k * sw, x1 = k === N - 1 ? w : x0 + sw, prof = new Float32Array(h);
-    for (let y = 0; y < h; y++) { let c = 0; const o = y * w; for (let x = x0; x < x1; x++) c += b[o + x]; prof[y] = c / (x1 - x0); }
+    const x0 = k * sw, x1 = k === N - 1 ? w : x0 + sw, prof = new Float32Array(h), xc = (x0 + x1) / 2;
+    if (!slope) for (let y = 0; y < h; y++) { let c = 0; const o = y * w; for (let x = x0; x < x1; x++) c += b[o + x]; prof[y] = c / (x1 - x0); }
+    else for (let y = 0; y < h; y++) { let c = 0; for (let x = x0; x < x1; x++) { const yy = Math.round(y + slope * (x - xc)); if (yy >= 0 && yy < h) c += b[yy * w + x]; } prof[y] = c / (x1 - x0); }
     // Filas de línea: densidad alta (una línea de pentagrama cruza casi toda la franja).
     const rows = [], dens = [];
     for (let y = 0; y < h; y++) if (prof[y] > 0.33) { let y1 = y; while (y1 + 1 < h && prof[y1 + 1] > 0.33) y1++; if (y1 - y <= met.line * 3) { let s = 0, m = 0, pk = 0; for (let t = y; t <= y1; t++) { s += t * prof[t]; m += prof[t]; pk = Math.max(pk, prof[t]); } rows.push(s / m); dens.push(pk); } y = y1; }
@@ -127,8 +137,18 @@ export function removeStaffLines(bin, met, staves) {
     if (best && best[1] - best[0] + 1 <= L) for (let t = best[0]; t <= best[1]; t++) b[t * w + x] = 0;
   };
   staves.forEach((s) => {
-    L = Math.max(T + 1, Math.min(lim, Math.floor(s.sp * 0.38)));
-    for (let x = s.x0; x <= s.x1; x++) for (let i = 0; i < 5; i++) erase(x, s.lineY(i, x));
+    const L0 = Math.max(T + 1, Math.min(lim, Math.floor(s.sp * 0.38)));
+    // Cada línea con su grosor (en una copia borrosa las de abajo salen más gruesas que el resto y se quedaban sin borrar):
+    // la mediana de su tramo a lo largo del pentagrama, con un tope de 0,6 espacios.
+    for (let i = 0; i < 5; i++) {
+      const rs = [];
+      for (let x = s.x0; x <= s.x1; x += 3) { const y = Math.round(s.lineY(i, x)), r = runAt(x, y); if (r) rs.push(r[1] - r[0] + 1); }
+      rs.sort((p, q) => p - q);
+      const m = rs.length ? rs[rs.length >> 1] : 0;
+      L = m >= L0 ? Math.min(Math.round(m * 1.25), Math.floor(s.sp * 0.6)) : L0;
+      for (let x = s.x0; x <= s.x1; x++) erase(x, s.lineY(i, x));
+    }
+    L = L0;
     // Líneas adicionales: tramos horizontales cortos (1–3,5 espacios) por encima y por debajo, a distancia de línea.
     for (let k = 1; k <= 5; k++) for (const top of [true, false]) {
       let run = 0;
