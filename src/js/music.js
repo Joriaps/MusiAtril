@@ -217,7 +217,6 @@ function analyse(pages, opts = {}) {
   let key = 0, beats = opts.beats || 4, beatType = opts.beatType || 4, warn = []; const barSum = {}, repeats = [], voltas = [], barReal = {}, barLen = {}; // (barLen: lo que dura de verdad el compás, si no es lo que suma)
   const timeOf = {}; // tiempo acumulado por voz
   const twoV = {}; // pentagramas del coro con dos voces (escaneadas)
-  const tsBar = {}; // compases que empiezan con un cambio de compás a mitad de sistema (escaneadas)
   const barQ = {}; // compases que duran otra cosa (todas las voces coinciden: 5/8 entre 6/8…)
   const sysFull = {}; // lo que dura un compás en cada sistema (escaneadas: el compás puede cambiar de un número a otro)
   let first = null; // «página:sistema» del primer sistema con música
@@ -335,7 +334,6 @@ function analyse(pages, opts = {}) {
       const oth = oth0, need = Math.max(2, Math.ceil(oth.length * 0.6));
       const extra = [...new Set([].concat(...oth))].filter((x) => x > st.x0 + sp * 2.5 && x < st.x1 - sp && oth.filter((b) => b.some((y) => Math.abs(y - x) < sp * 0.5)).length >= need && !bars0.some((y) => Math.abs(y - x) < sp * 0.6) && !heads.some((h) => Math.abs(h.x - x) < sp * 0.6));
       const bars = bars0.concat(extra).sort((a, b) => a - b).filter((x, i, A) => !i || x - A[i - 1] > sp * 0.5);
-      (st.ts || []).forEach((x) => { tsBar[pi + ':' + si + ':' + bars.filter((b) => b < x).length] = true; });
       const clefAt = (x) => { let c = null; clefs.forEach((q) => { if (q.x <= x) c = q; }); return c || clefs[0] || { c: 0x26 }; };
       const base = (c) => { const t = CLEF[c.c]; const d = t === 'F' ? 18 : t === 'C' ? 24 : t === 'G8' ? 23 : 30; return d + (c.oct ? 7 * c.oct : 0); };
       // Cambio de tonalidad a mitad de sistema: tras una barra, alteraciones sueltas (sin nota a su derecha) antes de la
@@ -470,12 +468,14 @@ function analyse(pages, opts = {}) {
       amb.forEach((e) => { const j = 1 - e.to[0]; if (fits(j, e) && !lanes[j].some((q) => near(q.x, e.x))) place(j, e); });
       // Tresillos en una escaneada (no se lee el «3»): si al compás le sobra y la sobra es justo la de convertir en
       // tresillos una tirada de figuras iguales (de corchea o menos) de 3, 6… notas, se convierten.
+      // (no tras un cambio de compás escrito a mitad de sistema: seis corcheas de un 3/4 no son tresillos de un 2/4)
+      const tsB = Math.min(...(st.ts || []).map((x) => barOf(x)));
       if (G.some((g) => g.font === 'omr')) lanes.forEach((lane) => {
         const byBar = {};
         lane.forEach((e) => { const b = barOf(e.x); (byBar[b] = byBar[b] || []).push(e); });
         Object.keys(byBar).forEach((b) => {
           const es = byBar[b].sort((p, q) => p.x - q.x), sum = es.reduce((a, e) => a + e.q, 0);
-          if (sum <= full + 0.01) return;
+          if (sum <= full + 0.01 || +b >= tsB) return;
           const runs = [];
           es.forEach((e, j) => { const r = runs[runs.length - 1]; if (r && Math.abs(es[j - 1].q - e.q) < 1e-6 && e.q <= 0.5) r.push(e); else runs.push([e]); });
           const ok = runs.filter((r) => r[0].q <= 0.5 && r.length >= 3 && r.length % 3 === 0 && Math.abs(r.length / 3 * r[0].q - (sum - full)) < 0.01);
@@ -804,7 +804,7 @@ function analyse(pages, opts = {}) {
   const v0 = Object.keys(voices).sort()[0], full = sysFull[first] || beats * 4 / beatType;
   const sums = Object.keys(barSum).filter((k) => k.startsWith(v0 + '|')).map((k) => barSum[k]);
   const pickup = sums.length && sums[0] < full - 0.01 ? sums[0] : 0;
-  return { barReal, sysFull, barQ, tsBar, first: first || '0:0', voices, key, beats, beatType, warn, barSum, barLen, ties, pickup, repeats: repeats.filter((r) => r.t !== null).map((r) => ({ t: +r.t.toFixed(4), type: r.type })), voltas: voltas.filter((v) => v.t0 !== null).map((v) => ({ n: v.n, t0: +v.t0.toFixed(4), t1: +v.t1.toFixed(4) })), fermatas: fermatas.sort((a, b) => a[0] - b[0]), rits: ritOut, tempos: tempoOut, saltos, dyn };
+  return { barReal, sysFull, barQ, first: first || '0:0', voices, key, beats, beatType, warn, barSum, barLen, ties, pickup, repeats: repeats.filter((r) => r.t !== null).map((r) => ({ t: +r.t.toFixed(4), type: r.type })), voltas: voltas.filter((v) => v.t0 !== null).map((v) => ({ n: v.n, t0: +v.t0.toFixed(4), t1: +v.t1.toFixed(4) })), fermatas: fermatas.sort((a, b) => a[0] - b[0]), rits: ritOut, tempos: tempoOut, saltos, dyn };
 }
 
 // Tempo indicado en la primera página: número de metrónomo («q = 90») o palabra (Andante…). Si no hay, 80.
@@ -844,7 +844,7 @@ export function analyseAll(pages, opts = {}) {
 }
 
 // Versión del lector: si cambia, se vuelven a leer las partituras guardadas.
-export const VERSION = 25;
+export const VERSION = 26;
 
 // Nombres de las voces a partir del nombre de cada pentagrama (S., A., Veu 1, Piano…).
 const ABBR = [[/^(s|sop|soprano|soprani|tiples?)\.?$/i, 'Soprano'], [/^(a|c|alt|alto|contralt|contralto)\.?$/i, 'Contralto'], [/^(t|ten|tenor|tenore)\.?$/i, 'Tenor'], [/^(b|bs|bajo|baix|bass|basso|bar)\.?$/i, 'Bajo'], [/^(p|pno|piano)\.?$/i, 'Piano']];

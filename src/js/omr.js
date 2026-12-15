@@ -144,7 +144,7 @@ export function removeStaffLines(bin, met, staves) {
       const rs = [];
       for (let x = s.x0; x <= s.x1; x += 3) { const y = Math.round(s.lineY(i, x)), r = runAt(x, y); if (r) rs.push(r[1] - r[0] + 1); }
       rs.sort((p, q) => p - q);
-      const m = rs.length ? rs[rs.length >> 1] : 0;
+      const m = rs.length ? rs[Math.floor(rs.length * 0.25)] : 0; // (cuartil bajo: las barras de corchea encima de la línea no cuentan)
       L = m >= L0 ? Math.min(Math.round(m * 1.25), Math.floor(s.sp * 0.6)) : L0;
       for (let x = s.x0; x <= s.x1; x++) erase(x, s.lineY(i, x));
     }
@@ -822,6 +822,24 @@ export function findSmall(cl, cc, staves, heads, verts) {
     if (ht > 2.3 && ht < 3.5 && wd > 0.45 && wd < 1.3 && step > 1.5 && step < 6.5 && fill > 0.2 && fill < 0.65) { rests.push({ staff: si, x: c.x0, y: cy, kind: 1 }); return; }
     // Silencio de corchea: 1,2–2 espacios, con su bolita arriba.
     if (ht > 1.1 && ht <= 2.3 && wd > 0.5 && wd < 1.3 && step > 1 && step < 7 && fill > 0.18 && fill < 0.6) rests.push({ staff: si, x: c.x0, y: cy, kind: 0.5 });
+  });
+  // Silencio de corchea partido al borrar una línea: la bolita con su gancho y, justo debajo, el palito sueltos. La
+  // bolita sola parecía una cabeza hueca sin plica (sobraba una nota y faltaba el silencio).
+  cc.comps.forEach((c) => {
+    const cx = (c.x0 + c.x1) / 2, si = staves.findIndex((s) => cx >= s.x0 && cx <= s.x1 && c.y1 > s.lineY(0, cx) - s.sp && c.y0 < s.lineY(4, cx) + s.sp);
+    if (si < 0) return;
+    const s = staves[si], sp = s.sp, wd = (c.x1 - c.x0 + 1) / sp, ht = (c.y1 - c.y0 + 1) / sp;
+    if (wd < 0.6 || wd > 1.4 || ht < 0.6 || ht > 1.7) return;
+    const d = cc.comps.find((q) => q !== c && (q.x1 - q.x0 + 1) / sp < 0.45 && q.x0 >= c.x0 - sp * 0.1 && q.x1 <= c.x1 + sp * 0.2 && q.y0 > c.y0 + sp * 0.4 && q.y0 - c.y1 < sp * 0.45 && (q.y1 - q.y0 + 1) / sp > 0.4 && (q.y1 - q.y0 + 1) / sp < 1.8);
+    if (!d) return;
+    const y0 = c.y0, y1 = Math.max(c.y1, d.y1), H = (y1 - y0 + 1) / sp, cy = (y0 + y1) / 2, step = (cy - s.lineY(0, cx)) / (sp / 2);
+    if (H < 1.1 || H > 2.4 || step < 1 || step > 7) return;
+    // (con una plica al lado es el corchete de una nota; el palito suelto puede haber salido como vertical: ese no cuenta)
+    if (verts.some((v) => v.x >= c.x0 - sp * 0.3 && v.x <= c.x1 + sp * 0.3 && v.y0 <= y1 && v.y1 >= y0 && !(v.x >= d.x0 - 1 && v.x <= d.x1 + 1 && v.y0 >= d.y0 - 2))) return;
+    if (heads.some((h) => h.staff === si && (h.up || h.dn) && Math.abs(h.x - cx) < sp * 0.8 && Math.abs(h.y - cy) < sp * 2)) return;
+    if (rests.some((r) => r.staff === si && Math.abs(r.x - c.x0) < sp * 0.8)) return;
+    heads.filter((h) => h.staff === si && !h.up && !h.dn && h.x >= c.x0 - sp * 0.3 && h.x <= c.x1 + sp * 0.3 && h.y >= c.y0 - sp * 0.3 && h.y <= c.y1 + sp * 0.3).forEach((h) => { h.rest = true; });
+    rests.push({ staff: si, x: c.x0, y: cy, kind: 0.5 });
   });
   // Doble puntillo: el segundo, justo a la derecha del primero y a su altura.
   cand.slice().forEach((d) => { const p = dots.find((q) => q.head && q.staff === d.staff && d.x - q.x > d.sp * 0.4 && d.x - q.x < d.sp * 1.3 && Math.abs(d.y - q.y) < d.sp * 0.3); if (p) { dots.push({ staff: d.staff, x: d.x, y: d.y, head: p.head }); cand.splice(cand.indexOf(d), 1); } });

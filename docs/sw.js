@@ -1,6 +1,6 @@
 // Service worker de la versión web (GitHub Pages, iOS 13 o posterior): guarda la app para usarla sin conexión.
 // El build pone la versión y la lista de archivos. ES5 escrito a mano: no pasa por Babel.
-var REV = "1.0.0-0664fb168d389f59";
+var REV = "1.0.0-8dd27fa800e7cc73";
 var FILES = ["./","app.css","app.js","icon-152.png","icon-180.png","index.html","omr-worker.js","pdf.js","pdf.worker.js","polyfills.js","prueba/limpio.pdf","prueba/mal-escaneo.pdf"];
 var CACHE = 'atril-' + REV;
 

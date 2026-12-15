@@ -104,6 +104,8 @@ function fixByRhythm(res, r, full0) {
       const full = typeof full0 === 'function' ? full0(pi, i) : full0;
       const bars = R.verts.filter((v) => Math.abs(v.y0 - s.lineY(0, v.x)) < s.sp * 0.6 && Math.abs(v.y1 - s.lineY(4, v.x)) < s.sp * 0.6 && !R.heads.some((h) => h.up === v || h.dn === v)).map((v) => v.x).sort((a, b) => a - b);
       const barOf = (x) => bars.filter((b) => b < x).length;
+      // (tras un cambio de compás escrito a mitad de sistema no se sabe lo que dura cada compás: no se toca)
+      const tsFrom = Math.min(...(R.tsMid || []).filter((t) => t.staff === i).map((t) => barOf(t.x0)));
       const inStaff = (n) => n.pg === pi && n.y <= R.V0[i] + s.sp * 6 && n.y >= R.V0[i] - s.sp * 10;
       // (no en el piano: suma las notas de cada acorde y no cuadra nunca; su ritmo lo resuelve music.js compás a compás)
       Object.keys(r.voices).filter((id) => !/p$/.test(id)).forEach((id) => {
@@ -111,7 +113,7 @@ function fixByRhythm(res, r, full0) {
         r.voices[id].filter(inStaff).forEach((n) => { const b = barOf(n.x); sums[b] = (sums[b] || 0) + n.dur; });
         Object.keys(sums).forEach((b) => {
           const miss = full - sums[b];
-          if (miss < 0.24) return;
+          if (miss < 0.24 || +b >= tsFrom) return;
           const cand = R.heads.filter((h) => h.staff === i && barOf(h.x) === +b && h.kind === 'llena' && (h.up || h.dn) && h.inner !== undefined && h.inner < 0.97)
             .map((h) => ({ h, n: r.voices[id].filter((n) => inStaff(n) && Math.abs(n.x - (h.up ? h.up.x - s.sp * 1.33 : h.dn ? h.dn.x : h.x)) < s.sp * 0.5)[0] }))
             .filter((c) => c.n && Math.abs(c.n.dur - miss) < 0.01).sort((a, b) => a.h.inner - b.h.inner);
@@ -242,9 +244,7 @@ export function barsByVoices(r) {
     const F = r.sysFull[b.split(':').slice(0, 2).join(':')], v = per[b], c = {};
     v.forEach((q) => { c[q] = (c[q] || 0) + 1; });
     const q = +top(c, (a, b2) => c[b2] - c[a]);
-    // (tras un cambio de compás escrito a mitad de sistema, el compás puede durar la mitad o el doble)
-    const [p0, s0, i0] = b.split(':').map(Number), ts = Object.keys(r.tsBar || {}).some((t) => { const [p2, s2, i2] = t.split(':').map(Number); return p2 === p0 && s2 === s0 && i2 <= i0; });
-    if (c[q] >= 2 && c[q] >= v.length * 0.6 && Math.abs(q - F) > 0.01 && (ts || (Math.abs(q - 2 * F) > 0.01 && Math.abs(q - F / 2) > 0.01)) && q >= 1 && q <= 6 && Math.abs(q * 2 - Math.round(q * 2)) < 0.01) out[b] = q;
+    if (c[q] >= 2 && c[q] >= v.length * 0.6 && Math.abs(q - F) > 0.01 && Math.abs(q - 2 * F) > 0.01 && Math.abs(q - F / 2) > 0.01 && q >= 1 && q <= 6 && Math.abs(q * 2 - Math.round(q * 2)) < 0.01) out[b] = q;
   });
   return out;
 }
@@ -295,7 +295,7 @@ export function scoreFromAnalyses(As0) {
   // que no se vio o que sobra), y solo duraciones que existen.
   const barQ = barsByVoices(analyseAll(pages(), Object.assign({}, opts, { voicesSeq: true })));
   if (Object.keys(barQ).length) opts.barQ = (pi, si, bi) => barQ[pi + ':' + si + ':' + bi];
-  const s = summarize(pages(), opts);
+  const s = summarize(pages(), Object.assign({}, opts, { voicesSeq: true }));
   s.escaneada = true;
   return { s, key, keys, meter, meterOf, sysBar, res, flips, pat };
 }
