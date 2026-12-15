@@ -800,6 +800,39 @@ export function countBeams(cl, h, sp, bin, s, T, down, hy) { // hy: la cabeza de
 // Puntillos y silencios: formas sueltas dentro del pentagrama que no son notas ni plicas.
 export function findSmall(cl, cc, staves, heads, verts) {
   const dots = [], rests = [], cand = [];
+  // Nota que parecía un silencio de negra (en ediciones antiguas, corchea de cabeza pequeña con el corchete curvado
+  // hasta la plica): tiene una plica recta, fina y larga en una columna, y la cabeza en un extremo, al lado de la plica.
+  const stemNote = (c, s, si) => {
+    const sp = s.sp, w = cl.w, lab = cc.lab;
+    let best = null;
+    for (let x = c.x0; x <= c.x1; x++) {
+      let run = 0, a = -1;
+      for (let y = c.y0; y <= c.y1 + 1; y++) {
+        if (y <= c.y1 && lab[y * w + x] === c.id) { if (!run) a = y; run++; continue; }
+        if (run && (!best || run > best.len)) best = { x, y0: a, y1: y - 1, len: run };
+        run = 0;
+      }
+    }
+    if (!best || best.len < sp * 1.8) return null;
+    const box = (x0, y0, x1, y1) => {
+      let n = 0, sx = 0;
+      for (let y = Math.max(c.y0, Math.round(y0)); y <= Math.min(c.y1, Math.round(y1)); y++) for (let x = Math.max(c.x0, Math.round(x0)); x <= Math.min(c.x1, Math.round(x1)); x++) if (lab[y * w + x] === c.id) { n++; sx += x; }
+      return { n, x: n ? sx / n : 0 };
+    };
+    // Fina: a media plica, la tinta de esa fila no pasa de un cuarto de espacio (el zigzag del silencio es más grueso).
+    const ym = Math.round((best.y0 + best.y1) / 2);
+    let l = best.x, r = best.x; while (l > c.x0 && lab[ym * w + l - 1] === c.id) l--; while (r < c.x1 && lab[ym * w + r + 1] === c.id) r++;
+    if (r - l + 1 > sp * 0.25) return null;
+    const g = Math.max(2, Math.round(sp * 0.06)), need = sp * sp * 0.15;
+    const topR = box(best.x + g, best.y0, c.x1, best.y0 + sp * 0.8), botL = box(c.x0, best.y1 - sp * 0.8, best.x - g, best.y1);
+    let up, hd;
+    if (topR.n >= need && topR.n >= botL.n) { up = false; hd = topR; } else if (botL.n >= need) { up = true; hd = botL; } else return null;
+    const hy0 = up ? best.y1 - sp * 0.4 : best.y0 + sp * 0.4, step = Math.round((hy0 - s.lineY(0, hd.x)) / (sp / 2));
+    const flag = up ? box(best.x + g, best.y0, c.x1, best.y0 + sp * 1.2) : box(best.x + g, best.y1 - sp * 1.2, c.x1, best.y1);
+    const stem = { x: best.x, y0: best.y0, y1: best.y1, wd: r - l + 1 };
+    const head = { staff: si, step, x: hd.x, y: s.lineY(0, hd.x) + step * sp / 2, kind: 'llena', score: 1.5, inner: 1, ring: 0.8, up: up ? stem : null, dn: up ? null : stem, beams: flag.n >= sp * sp * 0.05 ? 1 : 0 };
+    return { head, stem };
+  };
   const used = (c, sp) => heads.some((h) => Math.abs(h.x - (c.x0 + c.x1) / 2) < sp * 0.8 && Math.abs(h.y - (c.y0 + c.y1) / 2) < sp * 0.8) || verts.some((v) => v.x >= c.x0 - sp * 0.45 && v.x <= c.x1 + sp * 0.45 && v.y0 <= c.y1 + sp * 0.3 && v.y1 >= c.y0 - sp * 0.3); // pegado a una plica: es su corchete, no un silencio
   cc.comps.forEach((c) => {
     const cx = (c.x0 + c.x1) / 2, cy = (c.y0 + c.y1) / 2;
@@ -849,7 +882,11 @@ export function findSmall(cl, cc, staves, heads, verts) {
       return;
     }
     // Silencio de negra: alto (2,3–3,4 espacios; el de corchea mide unos 1,9), estrecho, centrado en el pentagrama.
-    if (ht > 2.3 && ht < 3.5 && wd > 0.45 && wd < 1.3 && step > 1.5 && step < 6.5 && fill > 0.2 && fill < 0.65) { rests.push({ staff: si, x: c.x0, y: cy, kind: 1 }); return; }
+    if (ht > 2.3 && ht < 3.5 && wd > 0.45 && wd < 1.3 && step > 1.5 && step < 6.5 && fill > 0.2 && fill < 0.65) {
+      const n = stemNote(c, s, si);
+      if (n) { heads.push(n.head); verts.push(n.stem); return; }
+      rests.push({ staff: si, x: c.x0, y: cy, kind: 1 }); return;
+    }
     // Silencio de corchea: 1,2–2 espacios, con su bolita arriba.
     if (ht > 1.1 && ht <= 2.3 && wd > 0.5 && wd < 1.3 && step > 1 && step < 7 && fill > 0.18 && fill < 0.6) rests.push({ staff: si, x: c.x0, y: cy, kind: 0.5 });
   });
@@ -961,6 +998,24 @@ export function groupSystems2(cl, staves, verts, heads) {
     const p = staves[i - 1], q = staves[i], sp = q.sp, xl = Math.min(p.x0, q.x0);
     return verts.some((v) => v.x > xl - sp * 2 && v.x < xl + sp * 3 && v.y0 <= p.lineY(4, v.x) && v.y1 >= q.lineY(0, v.x) && onTop(v.y0, v.x) && onBot(v.y1, v.x));
   };
+  // La línea del principio seguida en la imagen, fila a fila (puede ir algo inclinada): en un escaneo torcido, pegada al
+  // corchete del coro, no sale como vertical suelta (sale demasiado ancha).
+  const traceDown = (xl, ya, yz, sp) => {
+    const { w, b } = cl;
+    for (let x0 = Math.max(3, xl - Math.round(sp * 2)); x0 <= xl + Math.round(sp * 3); x0 += 2) {
+      if (!b[ya * w + x0]) continue;
+      let x = x0, y = ya, miss = 0;
+      for (; y <= yz; y++) {
+        if (b[y * w + x]) { miss = 0; continue; }
+        if (b[y * w + x - 1]) x--; else if (b[y * w + x + 1]) x++; else if (b[y * w + x - 2]) x -= 2; else if (b[y * w + x + 2]) x += 2;
+        else if (++miss > sp * 0.2) break; else continue; // (un corte pequeño: donde se borró una línea del pentagrama)
+        miss = 0;
+        if (Math.abs(x - x0) > sp) break;
+      }
+      if (y > yz) return true;
+    }
+    return false;
+  };
   const left = groupSystems(cl, staves.slice(0)); // incluye la regla de espacios; solo se usa su parte de «tinta a la izquierda»
   const inkJoin = new Set(); left.forEach((g) => g.slice(1).forEach((i) => inkJoin.add(i)));
   const groups = [];
@@ -980,6 +1035,7 @@ export function groupSystems2(cl, staves, verts, heads) {
     if (g.length < 2) return;
     const a = staves[g[0]], z = staves[g[g.length - 1]], sp = a.sp, xl = Math.min(...g.map((i) => staves[i].x0));
     if (verts.some((v) => v.x > xl - sp * 2 && v.x < xl + sp * 3 && Math.abs(v.y0 - a.lineY(0, v.x)) < sp && Math.abs(v.y1 - z.lineY(4, v.x)) < sp)) g.sure = true;
+    else if (traceDown(Math.round(xl), Math.round(a.lineY(0, xl)), Math.round(z.lineY(4, xl)), sp)) g.sure = true;
   });
   return groups;
 }

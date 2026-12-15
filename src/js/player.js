@@ -83,6 +83,21 @@ export function playerPanel(view, o) {
     sc.voces.forEach((v, vi) => v.notas.forEach((n) => { if (n.length > 6 && n[6] >= 0) { sc.pts.push([n[0], n[0] + n[1], n[4], n[5], n[3], n[6], vi]); (n[7] || []).forEach((c) => { if (c[4] >= 0) sc.pts.push([c[0], n[0] + n[1], c[2], c[3], c[1], c[4], vi]); }); } }));
     sc.pts.sort((a, b) => a[0] - b[0]);
     sc.pv = sc.voces.map((v, vi) => sc.pts.filter((n) => n[6] === vi));
+    // Por dónde va la línea dentro de cada sistema: en cada ataque, la x del medio de las notas que empiezan ahí (de
+    // todas las voces), y siempre hacia delante (un ataque mal puesto se promedia con sus vecinos en vez de hacer que
+    // la línea se pare y luego salte). Así avanza seguida aunque una voz esté mal leída.
+    sc.mapa = {};
+    const at = {};
+    sc.pts.forEach((n) => { const s = n[5], k = Math.round(n[0] * 1000); at[s] = at[s] || {}; (at[s][k] = at[s][k] || []).push(n[2]); });
+    Object.keys(at).forEach((s) => {
+      const B = [];
+      Object.keys(at[s]).map(Number).sort((a, b) => a - b).forEach((k) => {
+        const xs = at[s][k].sort((a, b) => a - b);
+        B.push({ x: xs[xs.length >> 1], w: xs.length, ts: [k / 1000] });
+        while (B.length > 1 && B[B.length - 2].x > B[B.length - 1].x) { const q = B.pop(), r = B[B.length - 1]; r.x = (r.x * r.w + q.x * q.w) / (r.w + q.w); r.w += q.w; r.ts = r.ts.concat(q.ts); }
+      });
+      sc.mapa[s] = [].concat.apply([], B.map((b) => b.ts.map((t) => [t, b.x])));
+    });
     sc.maxDur = sc.voces.reduce((m, v) => v.notas.reduce((x, n) => Math.max(x, n[1]), m), 1);
     desde = Math.max(sc.uno, Math.min(sc.compases, desde));
   }
@@ -188,6 +203,14 @@ export function playerPanel(view, o) {
     // (con dos voces, entre las dos: la que va hacia una nota lejana no arrastra la línea)
     const xs = votes.filter((v) => v[0] === sys).map((v) => v[1]).sort((p, q) => p - q), m = xs.length >> 1;
     let x = xs.length % 2 ? xs[m] : (xs[m - 1] + xs[m]) / 2;
+    // (con el mapa del sistema: de un ataque al siguiente, a velocidad constante)
+    const M = score.mapa && score.mapa[sys];
+    if (M && M.length) {
+      let lo = 0, hi = M.length;
+      while (lo < hi) { const q = (lo + hi) >> 1; if (M[q][0] <= t + 0.002) lo = q + 1; else hi = q; }
+      const a = M[lo - 1], b = M[lo];
+      x = !a ? M[0][1] : b ? a[1] + (b[1] - a[1]) * Math.min(1, (t - a[0]) / (b[0] - a[0])) : a[1];
+    }
     // Dentro de un sistema la línea no vuelve atrás mientras suena (un arpegio que cruza de una mano a otra la movía).
     if (lastLine && lastLine.sys === sys && t >= lastLine.t && t - lastLine.t < score.porCompas && x < lastLine.x) x = lastLine.x;
     lastLine = { sys, x, t };

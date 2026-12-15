@@ -286,8 +286,12 @@ function analyse(pages, opts = {}) {
         sys.filter((q) => q !== st && P.V.some((w) => Math.abs(w.x - v.x) < sp * 0.4 && covers(w, q) && !isStem(w))).length >= 2;
       // Corchete de corchea: trozo corto pegado a la derecha de una plica, dentro de su altura (en el coro las corcheas van
       // alineadas en todas las voces y parecía una barra).
+      // Plica larga de un acorde del piano (de una mano hasta la barra de corcheas, entre los dos pentagramas): toca una
+      // cabeza en su columna; una barra de compás que no acaba en una línea no tiene cabezas pegadas a lo largo.
+      const sysHeads = P.glyphs.filter((g) => HEAD[g.c] && sys.indexOf(g.staff) >= 0);
+      const chordStem = (v) => sysHeads.some((h) => { const dx = (v.x - h.x) / sp; return dx > -0.35 && dx < 1.6 && h.y >= v.y0 - sp * 0.6 && h.y <= v.y1 + sp * 0.6; });
       const stems = P.V.filter(isStem), flag = (v) => v.y1 - v.y0 < sp * 2.8 && stems.some((w) => w !== v && v.x - w.x > 0 && v.x - w.x < sp * 1.3 && v.y1 <= w.y1 + sp * 0.8 && v.y0 >= w.y0 - sp);
-      const bars = P.V.filter((v) => v.x > st.x0 + sp * 2.5 && !flag(v) && ((covers(v, st) && (span2(v) ? (onLine(v.y0) && onLine(v.y1)) || (!inside(v.y0) && !inside(v.y1) && !isStem(v)) : !isStem(v) && ((onLine(v.y0) && onLine(v.y1) && (!joined || aligned(v) || partner(v))) || (!inside(v.y0) && !inside(v.y1) && partner(v))))) || broken(v) || choir(v) || multi(v) || own(v))).map((v) => v.x).sort((a, b) => a - b).filter((x, i, A) => !i || x - A[i - 1] > sp * 0.5);
+      const bars = P.V.filter((v) => v.x > st.x0 + sp * 2.5 && !flag(v) && ((covers(v, st) && (span2(v) ? (onLine(v.y0) && onLine(v.y1)) || (!inside(v.y0) && !inside(v.y1) && !isStem(v) && !chordStem(v)) : !isStem(v) && ((onLine(v.y0) && onLine(v.y1) && (!joined || aligned(v) || partner(v))) || (!inside(v.y0) && !inside(v.y1) && partner(v) && !chordStem(v))))) || broken(v) || choir(v) || multi(v) || own(v))).map((v) => v.x).sort((a, b) => a - b).filter((x, i, A) => !i || x - A[i - 1] > sp * 0.5);
       barsMemo.set(st, bars);
       return bars;
     };
@@ -603,7 +607,8 @@ function analyse(pages, opts = {}) {
         const wide = (bi, f = 1.6) => { const w = bw(bi); return !w || !medW || wsx.length < 2 || w > medW * f; };
         // Compases sin nada leído entre barras (silencios de compás que no se vieron): cuentan un compás igual.
         const xr = Math.max(...accPend.map((a) => a.st.x1)), lastBi = Math.max(bis[bis.length - 1], BX.filter((b) => b < xr - sp0 * 2).length);
-        for (let b = firstBi + 1; b <= lastBi; b++) if (!byBar[b]) bis.push(b);
+        // (también los del principio del sistema: el piano que calla dos compases y entra en el tercero no se adelanta)
+        for (let b = opts.pickup && isFirst ? firstBi + 1 : 0; b <= lastBi; b++) if (!byBar[b]) bis.push(b);
         bis.sort((a, b) => a - b);
         bis.forEach((bi) => {
           if (!byBar[bi]) {
@@ -846,7 +851,7 @@ export function analyseAll(pages, opts = {}) {
 }
 
 // Versión del lector: si cambia, se vuelven a leer las partituras guardadas.
-export const VERSION = 29;
+export const VERSION = 30;
 
 // Nombres de las voces a partir del nombre de cada pentagrama (S., A., Veu 1, Piano…).
 const ABBR = [[/^(s|sop|soprano|soprani|tiples?)\.?$/i, 'Soprano'], [/^(a|c|alt|alto|contralt|contralto)\.?$/i, 'Contralto'], [/^(t|ten|tenor|tenore)\.?$/i, 'Tenor'], [/^(b|bs|bajo|baix|bass|basso|bar)\.?$/i, 'Bajo'], [/^(p|pno|piano)\.?$/i, 'Piano']];
