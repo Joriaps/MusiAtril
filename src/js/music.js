@@ -332,7 +332,10 @@ function analyse(pages, opts = {}) {
       // es una plica sin cabeza leída o el corchete del sistema. Lo mismo lo que queda a la izquierda del inicio del sistema.
       const oth0 = sys.filter((q) => q !== st).map((q) => staffBars(q, sys.indexOf(q)));
       const x0s = sys.map((q) => q.x0).sort((p, q) => p - q), sx0 = Math.max(st.x0, x0s[Math.floor(x0s.length / 2)]);
-      const bars0 = staffBars(st, k).filter((x) => x > sx0 + sp * 2.5 && !(oth0.length >= 2 && oth0.every((b) => b.length) && !oth0.some((b) => b.some((y) => Math.abs(y - x) < sp * 0.6))));
+      // (sistema de dos pentagramas en una escaneada: lo que solo ve uno, justo donde iría la plica de una de sus notas, es esa
+      // plica; con dos pentagramas no hay mayoría que lo diga)
+      const stemOf = (x) => omrScore && oth0.length === 1 && oth0[0].length >= 2 && !oth0[0].some((y) => Math.abs(y - x) < sp * 0.6) && heads.some((h) => (x - h.x > sp * 0.9 && x - h.x < sp * 1.7) || Math.abs(x - h.x) < sp * 0.45);
+      const bars0 = staffBars(st, k).filter((x) => x > sx0 + sp * 2.5 && !(oth0.length >= 2 && oth0.every((b) => b.length) && !oth0.some((b) => b.some((y) => Math.abs(y - x) < sp * 0.6))) && !stemOf(x));
       // Barra que casi todos los demás pentagramas del sistema tienen a la misma altura y este no (fotocopia, trazo
       // tapado): también es suya, si en ese sitio no tiene una nota.
       const oth = oth0, need = Math.max(2, Math.ceil(oth.length * 0.6));
@@ -425,8 +428,13 @@ function analyse(pages, opts = {}) {
       // También hay dos voces si una nota larga sin plica (redonda) suena a la vez que un silencio o que otra nota con
       // plica que no es de su acorde: en una sola voz irían una detrás de otra.
       const barOf = (x) => bars.filter((b) => b < x).length, full = beats * 4 / beatType;
+      // Unísono de dos voces escrito con dos cabezas: la misma nota, la de plica arriba a la izquierda y la de plica abajo
+      // pegada a su derecha.
+      const uni = (m, n) => m.d === n.d && m.up !== n.up && (m.up ? n.x - m.x : m.x - n.x) > sp * 0.9 && Math.abs(m.x - n.x) < sp * 1.95;
       const twoIn = (ns, rs) => {
-        const opp = ns.filter((n) => n.sx !== null && ns.some((m) => m.sx !== null && m.up !== n.up && near(m.x, n.x))).length;
+        // (la misma nota con plicas opuestas, una cabeza pegada a la otra: unísono de dos voces aunque se separen algo más;
+        // en una sola voz la misma nota no cambia de plica)
+        const opp = ns.filter((n) => n.sx !== null && ns.some((m) => m.sx !== null && m.up !== n.up && (near(m.x, n.x) || uni(m, n)))).length;
         const loose = ns.filter((n) => n.sx === null && n.q >= 2);
         const clash = loose.filter((n) => rs.some((r) => Math.abs(r.x - n.x) < sp * 1.1) || ns.some((m) => m.sx !== null && Math.abs(m.x - n.x) < sp * 0.5)).length;
         return opp > ns.length * 0.15 || clash >= 2 || (clash > 0 && clash >= loose.length * 0.5);
@@ -445,7 +453,7 @@ function analyse(pages, opts = {}) {
       groups.forEach((g) => {
         const s2 = g.ns.slice().sort((p, q) => q.d - p.d), q = Math.min(...g.ns.map((n) => n.q));
         if (!twoAt(g.x)) { add(0, g.x, q, s2); return; }
-        const other = groups.some((o) => o !== g && o.sx !== null && g.sx !== null && o.up !== g.up && near(o.x, g.x));
+        const other = groups.some((o) => o !== g && o.sx !== null && g.sx !== null && o.up !== g.up && (near(o.x, g.x) || o.ns.some((m) => g.ns.some((n) => uni(m, n)))));
         if (g.sx !== null && other) { add(g.up ? 0 : 1, g.x, q, [g.up ? s2[0] : s2[s2.length - 1]]); return; }
         // Redonda (o acorde de redondas) junto a un silencio o a una nota con plica: va entera a la otra voz.
         if (g.sx === null) {
@@ -469,7 +477,9 @@ function analyse(pages, opts = {}) {
         const first = e.pref >= 0 ? e.pref : 0, second = 1 - first;
         if (fits(first, e)) place(first, e); else if (fits(second, e)) place(second, e); else place(first, e);
       });
-      amb.forEach((e) => { const j = 1 - e.to[0]; if (fits(j, e) && !lanes[j].some((q) => near(q.x, e.x))) place(j, e); });
+      // (y solo si las dos voces llegan a esa nota en el mismo tiempo del compás: si no, es de la otra voz sola)
+      const tAt = (i, x) => { const b = barOf(x); return lanes[i].reduce((a, q) => a + (barOf(q.x) === b && q.x < x - 0.5 ? q.q : 0), 0); };
+      amb.forEach((e) => { const j = 1 - e.to[0]; if (fits(j, e) && !lanes[j].some((q) => near(q.x, e.x)) && Math.abs(tAt(j, e.x) - tAt(e.to[0], e.x)) < 0.01) place(j, e); });
       // Tresillos en una escaneada (no se lee el «3»): si al compás le sobra y la sobra es justo la de convertir en
       // tresillos una tirada de figuras iguales (de corchea o menos) de 3, 6… notas, se convierten.
       // (no tras un cambio de compás escrito a mitad de sistema: seis corcheas de un 3/4 no son tresillos de un 2/4)
@@ -851,7 +861,7 @@ export function analyseAll(pages, opts = {}) {
 }
 
 // Versión del lector: si cambia, se vuelven a leer las partituras guardadas.
-export const VERSION = 30;
+export const VERSION = 31;
 
 // Nombres de las voces a partir del nombre de cada pentagrama (S., A., Veu 1, Piano…).
 const ABBR = [[/^(s|sop|soprano|soprani|tiples?)\.?$/i, 'Soprano'], [/^(a|c|alt|alto|contralt|contralto)\.?$/i, 'Contralto'], [/^(t|ten|tenor|tenore)\.?$/i, 'Tenor'], [/^(b|bs|bajo|baix|bass|basso|bar)\.?$/i, 'Bajo'], [/^(p|pno|piano)\.?$/i, 'Piano']];

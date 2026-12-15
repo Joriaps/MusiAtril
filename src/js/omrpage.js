@@ -1,6 +1,6 @@
 // Convierte lo que ve el lector óptico en la estructura de página del lector digital (music.js),
 // con los pentagramas «enderezados»: cada símbolo se mide respecto a las líneas de su pentagrama en su columna.
-import { binarize, staffMetrics, findStaves, removeStaffLines, findVerticals, joinPieces, findHeads, attachStems, countBeams, components, staffHeader2, keyByPattern, findSmall, groupSystems, groupSystems2, findAccidentals, findArcs, findTies, readTimeBottom, clefTemplate, findClefChanges } from './omr.js';
+import { binarize, staffMetrics, findStaves, removeStaffLines, findVerticals, joinPieces, orphanStems, findHeads, attachStems, countBeams, components, staffHeader2, keyByPattern, findSmall, groupSystems, groupSystems2, findAccidentals, findArcs, findTies, readTimeBottom, clefTemplate, findClefChanges } from './omr.js';
 
 const KEYPOS = { G: { s: [0, 3, -1, 2, 5, 1, 4], f: [4, 1, 5, 2, 6, 3, 7] }, F: { s: [2, 5, 1, 4, 7, 3, 6], f: [6, 3, 7, 4, 8, 5, 9] }, C: { s: [1, 4, 0, 3, 6, 2, 5], f: [5, 2, 6, 3, 7, 4, 8] } };
 const CLEFC = { G: 0x26, F: 0x3F, C: 0x42, G8: 0x56 };
@@ -25,7 +25,12 @@ export function analysePage(img) {
     const sp = s.sp, top = (x) => s.lineY(0, x), cs = cc.comps.filter((c) => { const cx = (c.x0 + c.x1) / 2; return c.n > 3 && cx > from && cx < from + sp * 10 && c.y1 > top(cx) - sp * 0.6 && c.y0 < top(cx) + sp * 4.6 && c.y1 - c.y0 < sp * 4.8; }).sort((a, b) => a.x0 - b.x0);
     const groups = [];
     cs.forEach((c) => { const g = groups[groups.length - 1]; if (g && c.x0 <= g.x1 + 1) { g.x1 = Math.max(g.x1, c.x1); g.y0 = Math.min(g.y0, c.y0); g.y1 = Math.max(g.y1, c.y1); } else groups.push({ x0: c.x0, x1: c.x1, y0: c.y0, y1: c.y1 }); });
-    const digits = groups.filter((g) => { const t = top((g.x0 + g.x1) / 2), wd = (g.x1 - g.x0 + 1) / sp; return wd > 0.9 && wd < 2.2 && Math.abs(g.y0 - t) < sp * 0.45 && Math.abs(g.y1 - (t + sp * 4)) < sp * 0.45; })[0];
+    // (dos cifras una sobre otra: ningún trazo vertical pasa de una a la otra; la plica de un acorde, sí)
+    // (y nada sigue en vertical por encima o por debajo de la forma: la plica de un acorde, partido al borrar las líneas)
+    const stemmy = (g) => { for (let x = g.x0; x <= g.x1; x++) { let u = 0, d = 0; while (u <= sp && cl.b[(g.y0 - 1 - u) * cl.w + x]) u++; while (d <= sp && cl.b[(g.y1 + 1 + d) * cl.w + x]) d++; if (u > sp || d > sp) return true; } return false; };
+    // (solo con buena resolución: en una copia de poca, las dos cifras se funden en un trazo tan largo y fino como una plica)
+    const tall = (g) => { if (sp < 30) return false; for (let x = g.x0; x <= g.x1; x++) { let run = 0; for (let y = g.y0; y <= g.y1; y++) { if (cl.b[y * cl.w + x]) { if (++run > sp * 2.4) return true; } else run = 0; } } return false; };
+    const digits = groups.filter((g) => { const t = top((g.x0 + g.x1) / 2), wd = (g.x1 - g.x0 + 1) / sp; return wd > 0.9 && wd < 2.2 && Math.abs(g.y0 - t) < sp * 0.45 && Math.abs(g.y1 - (t + sp * 4)) < sp * 0.45 && !tall(g) && !stemmy(g); })[0];
     if (digits) return digits;
     // «C» (4/4) o «¢» (2/2): una forma entre la segunda y la cuarta línea (la ¢ con su raya, más alta), justo después
     // de la armadura; si no, la «C» se leía como una redonda y todo iba un compás desplazado.
@@ -39,9 +44,9 @@ export function analysePage(img) {
     const open = (g) => { const w = g.x1 - g.x0 + 1, m = (g.y0 + g.y1) / 2; for (let y = Math.round(m - sp * 0.4); y <= m + sp * 0.4; y++) { let l = 0, r = 0; for (let x = g.x0; x <= g.x1; x++) if (cl.b[y * cl.w + x]) { if (x < g.x0 + w * 0.3) l++; else if (x > g.x0 + w * 0.7) r++; } if (l > 0 && !r) return true; } return false; };
     // La raya de la «¢»: tinta seguida en el centro de la forma casi de arriba abajo (una blanca con plica la tiene a un lado).
     const bar = (g) => { const w = g.x1 - g.x0 + 1; for (let x = Math.round(g.x0 + w * 0.35); x <= g.x0 + w * 0.65; x++) { let n = 0; for (let y = g.y0; y <= g.y1; y++) if (cl.b[y * cl.w + x]) n++; if (n > (g.y1 - g.y0) * 0.7) return true; } return false; };
-    const c = both.filter((g) => { const t = top((g.x0 + g.x1) / 2), wd = (g.x1 - g.x0 + 1) / sp; return wd > 1.3 && wd < 2.1 && g.x0 < from + sp * 7 && Math.abs((g.y0 + g.y1) / 2 - (t + sp * 2)) < sp * 0.35 && (g.y1 - g.y0) / sp > 1.6 && (g.y1 - g.y0) / sp < 2.5 && open(g); })[0];
+    const c = both.filter((g) => { const t = top((g.x0 + g.x1) / 2), wd = (g.x1 - g.x0 + 1) / sp; return wd > 1.3 && wd < 2.1 && g.x0 < from + sp * 7 && Math.abs((g.y0 + g.y1) / 2 - (t + sp * 2)) < sp * 0.35 && (g.y1 - g.y0) / sp > 1.6 && (g.y1 - g.y0) / sp < 2.5 && open(g) && !stemmy(g); })[0];
     if (c) { c.c = true; return c; }
-    const cut = both.filter((g) => { const t = top((g.x0 + g.x1) / 2), wd = (g.x1 - g.x0 + 1) / sp; return wd > 1.3 && wd < 2.1 && g.x0 < from + sp * 7 && Math.abs((g.y0 + g.y1) / 2 - (t + sp * 2)) < sp * 0.5 && (g.y1 - g.y0) / sp >= 2.5 && (g.y1 - g.y0) / sp < 3.8 && bar(g); })[0];
+    const cut = both.filter((g) => { const t = top((g.x0 + g.x1) / 2), wd = (g.x1 - g.x0 + 1) / sp; return wd > 1.3 && wd < 2.1 && g.x0 < from + sp * 7 && Math.abs((g.y0 + g.y1) / 2 - (t + sp * 2)) < sp * 0.5 && (g.y1 - g.y0) / sp >= 2.5 && (g.y1 - g.y0) / sp < 3.8 && bar(g) && !stemmy(g); })[0];
     if (cut) { cut.c = 2; return cut; }
     return null;
   };
@@ -82,10 +87,12 @@ export function analysePage(img) {
   let verts = findVerticals(cl, met);
   let heads = attachStems(findHeads(cl, met, st, bin), verts, st, cl);
   verts = joinPieces(verts, heads, met); // (barras de fotocopia a trozos: una línea)
+  heads = orphanStems(heads, verts, st, bin); // (plica sin nota con la cabeza medio tapada o estrecha)
   hdr.forEach((hd, i) => {
     const sp = st[i].sp, near = heads.filter((h) => h.staff === i && h.x > hd.end - sp * 0.5 && h.x < hd.end + sp * 4.2);
     const up = near.filter((h) => h.step >= 0 && h.step <= 4), dn = near.filter((h) => h.step >= 4 && h.step <= 8);
-    const pair = up.find((a) => dn.some((b) => b !== a && Math.abs(b.x - a.x) < sp * 1.2 && b.step - a.step >= 3));
+    // (las cifras no llevan plica: un acorde con plica al empezar el sistema es música)
+    const pair = up.find((a) => !a.up && !a.dn && dn.some((b) => b !== a && !b.up && !b.dn && Math.abs(b.x - a.x) < sp * 1.2 && b.step - a.step >= 3));
     if (pair) hd.cand = { end: Math.max(...near.filter((h) => Math.abs(h.x - pair.x) < sp * 0.9).map((h) => h.x)) + sp * 0.8, x: pair.x };
     // Compás «C» (o «C» partida): una forma de unos dos espacios de alto centrada en la línea del medio, justo tras la armadura.
     if (!hd.time && !hd.cand) {
@@ -203,7 +210,13 @@ export function analysePage(img) {
       const tip = []; for (let y = c.y0; y <= c.y1; y++) { const l = left(y); if (l !== null && l <= c.x0 + 1) tip.push(y); }
       if (!tip.length || lp === null || lq === null || piano.indexOf(i) >= 0) continue;
       const ty = (tip[0] + tip[tip.length - 1]) / 2, e0 = left(c.y0 + (c.y1 - c.y0) * 0.08), e1 = left(c.y1 - (c.y1 - c.y0) * 0.08);
-      if (Math.abs(ty - g) < sp && tip[tip.length - 1] - tip[0] < sp * 2 && Math.min(lp, lq) >= c.x0 + sp * 0.08 && e0 !== null && e1 !== null && Math.min(e0, e1) >= c.x0 + sp * 0.2) piano.push(i, i + 1);
+      if (Math.abs(ty - g) < sp && tip[tip.length - 1] - tip[0] < sp * 2 && Math.min(lp, lq) >= c.x0 + sp * 0.08 && e0 !== null && e1 !== null && Math.min(e0, e1) >= c.x0 + sp * 0.2) { piano.push(i, i + 1); continue; }
+      // Llave con los brazos tan abombados como la punta: la punta es un pico (a medio espacio por arriba y por abajo ya
+      // queda más a la derecha), en el hueco entre los dos pentagramas.
+      let m = 1e9, my = 0;
+      for (let y = Math.round(g - sp); y <= g + sp; y++) { const l = left(y); if (l !== null && l < m) { m = l; my = y; } }
+      const ca = left(my - sp * 0.5), cb = left(my + sp * 0.5);
+      if (m <= c.x0 + 1 && ca !== null && cb !== null && Math.min(ca, cb) >= m + sp * 0.1 && e0 !== null && e1 !== null && Math.min(e0, e1) >= c.x0 + sp * 0.2 && c.x1 - c.x0 >= sp * 0.4) piano.push(i, i + 1);
     }
   });
   // Piano sin llave reconocida (o con corchete recto): los dos pentagramas de abajo de un sistema de 3 o más, si sus

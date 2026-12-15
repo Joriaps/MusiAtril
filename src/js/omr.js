@@ -205,6 +205,54 @@ export function findVerticals(cl, met) {
   return out.filter((v) => v.xb - v.xa + 1 <= met.space * 0.4 + (v.y1 - v.y0) * 0.008).map((v) => ({ x: (v.xa + v.xb) / 2, y0: v.y0, y1: v.y1, wd: v.xb - v.xa + 1 }));
 }
 
+// Plica suelta (sin nota) con una mancha maciza en su punta, del lado de la cabeza (a la derecha arriba si baja, a la
+// izquierda abajo si sube): es una nota cuya cabeza no se vio. Pasa con dos voces al unísono, donde la segunda cabeza
+// queda medio tapada por la primera, y con las corcheas de cabeza estrecha de algunas ediciones antiguas.
+export function orphanStems(heads, verts, staves, bin) {
+  if (!bin) return heads;
+  const used = new Set(); heads.forEach((h) => { if (h.up) used.add(h.up); if (h.dn) used.add(h.dn); });
+  const add = [];
+  verts.forEach((v) => {
+    if (used.has(v)) return;
+    const si = staves.findIndex((s) => v.x > s.x0 + s.sp * 3 && v.x < s.x1 && v.y1 > s.lineY(0, v.x) - s.sp * 4 && v.y0 < s.lineY(4, v.x) + s.sp * 4);
+    if (si < 0) return;
+    const s = staves[si], sp = s.sp, len = (v.y1 - v.y0) / sp;
+    if (sp < 30 || len < 2.4 || len > 4.2) return; // (con poca resolución una mancha junto a una plica es tanto un corchete o una letra como una cabeza)
+    if (Math.abs(v.y0 - s.lineY(0, v.x)) < sp * 0.4 && Math.abs(v.y1 - s.lineY(4, v.x)) < sp * 0.4) return; // (barra de compás)
+    const tryEnd = (dn) => {
+      const ye = dn ? v.y0 : v.y1, x0 = dn ? Math.round(v.x + v.wd / 2 + 1) : Math.round(v.x - v.wd / 2 - 1 - sp * 1.1), x1 = dn ? Math.round(v.x + v.wd / 2 + 1 + sp * 1.1) : Math.round(v.x - v.wd / 2 - 1);
+      const y0 = Math.round(ye - sp * 0.6), y1 = Math.round(ye + sp * 0.6);
+      // Filas de tinta en esa caja, sin las de las líneas (más tinta en la fila que lo ancho de la caja entera).
+      let n = 0, sx = 0, sy = 0, rows = 0, top = 1e9, bot = -1;
+      for (let y = y0; y <= y1; y++) {
+        let row = 0, rx = 0;
+        for (let x = x0; x <= x1; x++) if (bin.b[y * bin.w + x]) { row++; rx += x; }
+        if (row >= x1 - x0 - 1) continue;
+        if (row > sp * 0.3) { n += row; sx += rx; sy += y * row; rows++; top = Math.min(top, y); bot = Math.max(bot, y); }
+      }
+      if (rows < sp * 0.45 || n < sp * sp * 0.35) return null;
+      const cx = sx / n, cy = sy / n;
+      if (Math.abs(cy - ye) > sp * 0.45 || (bot - top) / sp > 1.3) return null;
+      const step = Math.round((cy - s.lineY(0, cx)) / (sp / 2)), y = s.lineY(0, cx) + step * sp / 2;
+      if (heads.concat(add).some((h) => h.staff === si && Math.abs(h.x - cx) < sp * 0.9 && Math.abs(h.y - y) < sp * 0.7)) return null;
+      // Llena o hueca: tinta en el centro, sin las filas de línea.
+      let m = 0, tot = 0;
+      for (let yy = Math.round(cy - sp * 0.2); yy <= Math.round(cy + sp * 0.2); yy++) {
+        let row = 0; for (let x = Math.round(cx - sp * 1.4); x <= Math.round(cx + sp * 1.4); x++) if (bin.b[yy * bin.w + x]) row++;
+        if (row > sp * 1.9) continue;
+        for (let x = Math.round(cx - sp * 0.15); x <= Math.round(cx + sp * 0.15); x++) { tot++; if (bin.b[yy * bin.w + x]) m++; }
+      }
+      // (solo negras: una blanca con su plica ya la encuentra findHeads; en un manuscrito tenue, aquí salían manchas)
+      if (!tot || m / tot < 0.9) return null;
+      const kind = 'llena';
+      return { staff: si, step, x: cx, y, kind, score: 1.3, inner: tot ? m / tot : 1, ring: 0.8, up: dn ? null : v, dn: dn ? v : null, orphan: true };
+    };
+    const h = tryEnd(true) || tryEnd(false);
+    if (h) add.push(h);
+  });
+  return heads.concat(add).sort((a, b) => a.staff - b.staff || a.x - b.x);
+}
+
 // Fotocopia: una barra sale a trozos en la misma columna. Los trozos alineados con huecos de menos de 1,2 espacios
 // son la misma línea (dos plicas de pentagramas distintos quedan mucho más lejos). Las plicas ya asignadas no se tocan.
 export function joinPieces(verts, heads, met) {
@@ -959,20 +1007,23 @@ export function findAccidentals(cl, cc, staves, headerEnd) {
       let run = 0, best = 0, a = 0, lo = 0, hi = 0;
       for (let y = c.y0; y <= c.y1; y++) { if (b[y * w + x] && cc.lab[y * w + x] === c.id) { if (!run) a = y; run++; if (run > best) { best = run; lo = a; hi = y; } } else run = 0; }
       const long = best > sp * 1.1;
-      if (long && !inS) strokes.push({ x, lo, hi }); else if (long && inS) { const t = strokes[strokes.length - 1]; t.lo = Math.min(t.lo, lo); t.hi = Math.max(t.hi, hi); }
+      if (long && !inS) strokes.push({ x, x1: x, lo, hi }); else if (long && inS) { const t = strokes[strokes.length - 1]; t.x1 = x; t.lo = Math.min(t.lo, lo); t.hi = Math.max(t.hi, hi); }
       inS = long;
     }
     if (!strokes.length || strokes.length > 2) return;
     const fill = c.n / ((c.x1 - c.x0 + 1) * (c.y1 - c.y0 + 1));
     let kind = null, y = cy;
-    if (strokes.length === 2) {
+    // (los trazos del becuadro y el sostenido son finos: una cabeza pegada a su plica, con las líneas borradas, también
+    // tiene columnas de más de un espacio, pero anchas)
+    if (strokes.length === 2 && (sp < 30 || strokes.every((t) => t.x1 - t.x + 1 <= sp * 0.3))) {
       const [l, r] = strokes, off = ((l.lo - r.lo) + (l.hi - r.hi)) / 2 / sp; // natural: el trazo izquierdo sube, el derecho baja
       kind = Math.abs(off) > 0.35 ? 'n' : '#';
-    } else {
+    } else if (strokes.length === 1) {
       // Bemol: un trazo y una panza a su derecha en la parte de abajo.
       const t = strokes[0], right = c.x1 - t.x, low = (c.y1 - c.y0) * 0.6 + c.y0;
-      let panza = 0; for (let yy = Math.round(low); yy <= c.y1; yy++) for (let x = t.x + 2; x <= c.x1; x++) if (b[yy * w + x] && cc.lab[yy * w + x] === c.id) panza++;
-      if (right > sp * 0.35 && panza > sp * sp * 0.15 && fill < 0.6) { kind = 'b'; y = c.y1 - sp * 0.45; }
+      let panza = 0, fuera = 0; for (let yy = Math.round(low); yy <= c.y1; yy++) for (let x = t.x + 2; x <= c.x1; x++) if (b[yy * w + x] && cc.lab[yy * w + x] === c.id) { panza++; if (x > t.x1) fuera++; }
+      // (algo de panza fuera del trazo: la plica de una nota con la cabeza arriba, sola abajo, no es un bemol)
+      if (right > sp * 0.35 && panza > sp * sp * 0.15 && fill < 0.6 && (sp < 30 || fuera > sp * sp * 0.04)) { kind = 'b'; y = c.y1 - sp * 0.45; }
     }
     if (!kind) return;
     out.push({ staff: si, x: c.x0, x1: c.x1, y, kind });
