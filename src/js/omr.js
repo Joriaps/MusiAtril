@@ -799,6 +799,18 @@ export function findSmall(cl, cc, staves, heads, verts) {
       if (h) dots.push({ staff: si, x: cx, y: cy, head: h }); else cand.push({ staff: si, x: cx, y: cy, sp });
       return;
     }
+    // Puntillo pegado a una línea (copia gruesa): sin las filas de la línea vuelve a ser pequeño y redondo, en el espacio;
+    // solo si hay una cabeza justo a su izquierda.
+    if (wd > 0.18 && wd < 0.6 && ht >= 0.6 && ht < 1.0) {
+      const band = Math.max(2, sp * 0.15), isLine = (y) => { for (let i = 0; i < 5; i++) if (Math.abs(y - s.lineY(i, cx)) <= band) return true; return false; };
+      let y0 = 1e9, y1 = -1, n = 0;
+      for (let y = c.y0; y <= c.y1; y++) { if (isLine(y)) continue; for (let x = c.x0; x <= c.x1; x++) if (cc.lab[y * cl.w + x] === c.id) { n++; y0 = Math.min(y0, y); y1 = Math.max(y1, y); } }
+      const th = (y1 - y0 + 1) / sp, ty = (y0 + y1) / 2, ts = (ty - s.lineY(0, cx)) / (sp / 2);
+      if (y1 >= 0 && th > 0.18 && th < 0.6 && n / ((c.x1 - c.x0 + 1) * (y1 - y0 + 1)) > 0.45 && Math.abs(ts / 2 - Math.round(ts / 2)) * 2 >= 0.45) {
+        const h = heads.find((q) => q.staff === si && cx - q.x > sp * 0.6 && cx - q.x < sp * 2.2 && Math.abs(ty - q.y) < sp * 0.75);
+        if (h) { dots.push({ staff: si, x: cx, y: ty, head: h }); return; }
+      }
+    }
     if (wd > 0.18 && wd < 0.6 && ht > 0.18 && ht < 0.6) {
       return; // resto de línea u otra mota
     }
@@ -1038,8 +1050,8 @@ export function findTies(bin, staves, heads, met, arcs) {
         for (let d = Math.round(sp * 0.3); d <= Math.round(sp * 1.6); d++) {
           const y = Math.round(h1.y + (h2.y - h1.y) * (x - xa) / Math.max(1, xz - xa) + dir * d);
           if (y < 1 || y >= H - 1 || !b[y * w + x] || onLine(s, x, y)) continue;
-          let a = y, z = y; while (a > 0 && b[(a - 1) * w + x]) a--; while (z < H - 1 && b[(z + 1) * w + x]) z++;
-          row = { y, t: z - a + 1 }; break;
+          let a = y, z = y; while (a > 0 && b[(a - 1) * w + x] && !onLine(s, x, a - 1)) a--; while (z < H - 1 && b[(z + 1) * w + x] && !onLine(s, x, z + 1)) z++; // (sin contar la línea que toca)
+          row = z - a + 1 > sp * 1.5 ? null : { y, t: z - a + 1 }; break; // (una barra de compás que cruza no es la curva)
         }
         prof.push(row);
       }
@@ -1079,7 +1091,7 @@ export function findTies(bin, staves, heads, met, arcs) {
             const y = Math.round(h.y + dir * d);
             if (y < 1 || y >= H - 1 || !b[y * w + x] || onLine(s, x, y)) continue;
             let a = y, z = y; while (a > 0 && b[(a - 1) * w + x] && !onLine(s, x, a - 1)) a--; while (z < H - 1 && b[(z + 1) * w + x] && !onLine(s, x, z + 1)) z++; // (sin contar la línea que toca)
-            row = { y, t: z - a + 1 }; break;
+            row = z - a + 1 > sp * 1.5 ? null : { y, t: z - a + 1 }; break; // (una barra de compás que cruza no es la curva)
           }
           prof.push(row);
         }
