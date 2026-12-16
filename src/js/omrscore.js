@@ -218,21 +218,29 @@ export function musicPages(As) {
 
 // Compás de cada sistema, como la armadura: lo que suman casi todos sus compases (leídos de prueba en 4/4),
 // contrastado con los sistemas de al lado. En una obra larga cada número puede ir en su compás (4/4, 3/4, 6/8…).
+// Votan las voces (lo que suma cada compás) y el piano (con qué duración se llena justo cada compás, de la primera nota a
+// la última: opts.pianoFit de music.js; lo que suma en esta lectura de prueba no dice nada, se le hace durar el 4/4).
+// Un compás escrito al empezar un sistema en todos sus pentagramas es un número nuevo: los sistemas de antes no cuentan, y
+// si es una «C» manda ella (4/4 o 2/2: cuatro negras).
 // Devuelve 'pág:sistema' → duración del compás en negras (solo donde no es la de la obra).
-export function barsBySystem(r1, bar, OK) {
-  const per = {};
+export function barsBySystem(r1, bar, OK, fit, bound) {
+  const per = {}, sysOf = (k) => k.slice(k.indexOf('|') + 1).split(':').slice(0, 2).join(':');
   Object.keys(r1.barSum).forEach((k) => {
-    const q = Math.round(r1.barSum[k] * 4) / 4, sy = k.slice(k.indexOf('|') + 1).split(':').slice(0, 2).join(':');
-    const o = per[sy] = per[sy] || { n: 0, c: {} }; o.n++;
+    if (fit && /p\|/.test(k)) return;
+    const q = Math.round(r1.barSum[k] * 4) / 4, o = per[sysOf(k)] = per[sysOf(k)] || { n: 0, c: {} }; o.n++;
     if (OK.indexOf(q) >= 0) o.c[q] = (o.c[q] || 0) + 1;
   });
-  const seq = Object.keys(per).sort((a, b) => { const x = a.split(':'), y = b.split(':'); return x[0] - y[0] || x[1] - y[1]; })
-    .map((sy) => { const o = per[sy], w = Math.min(1, o.n / 4) / o.n, d = {}; Object.keys(o.c).forEach((q) => { d[q] = o.c[q] * w; }); return { sy, d }; });
+  Object.keys(fit || {}).forEach((sy) => { const o = per[sy] = per[sy] || { n: 0, c: {} }; o.n += fit[sy].n; Object.keys(fit[sy].fit).forEach((q) => { o.c[q] = (o.c[q] || 0) + fit[sy].fit[q]; }); });
+  const keys = Object.keys(per).sort((a, b) => { const x = a.split(':'), y = b.split(':'); return x[0] - y[0] || x[1] - y[1]; });
+  const seg = {}, seg0 = {}; let n = 0; keys.forEach((k) => { if (bound && bound.has(k)) { n++; seg0[n] = k; } seg[k] = n; });
+  const seq = keys.map((sy) => { const o = per[sy], w = o.n ? Math.min(1, o.n / 4) / o.n : 0, d = {}; Object.keys(o.c).forEach((q) => { d[q] = o.c[q] * w; }); return { sy, d }; });
   const out = {};
   seq.forEach((o, j) => {
-    const sc = {}, add = (x, w) => { if (x) Object.keys(x.d).forEach((q) => { sc[q] = (sc[q] || 0) + x.d[q] * w; }); };
-    add(o, 1); add(seq[j - 1], 0.6); add(seq[j + 1], 0.6); add(seq[j - 2], 0.3); add(seq[j + 2], 0.3);
-    const q = +top(sc, (a, b) => sc[b] - sc[a] || (+a === bar ? -1 : +b === bar ? 1 : 0));
+    const sc = {}, add = (x, w) => { if (x && seg[x.sy] === seg[o.sy]) Object.keys(x.d).forEach((q) => { sc[q] = (sc[q] || 0) + x.d[q] * w; }); };
+    if (fit) { add(o, 1); [1, 2, 3].forEach((d) => { add(seq[j - d], 1 - d * 0.2); add(seq[j + d], 1 - d * 0.2); }); }
+    else { add(o, 1); add(seq[j - 1], 0.6); add(seq[j + 1], 0.6); add(seq[j - 2], 0.3); add(seq[j + 2], 0.3); }
+    const c = bound && bound.get(seg0[seg[o.sy]]);
+    const q = c || +top(sc, (a, b) => sc[b] - sc[a] || (+a === bar ? -1 : +b === bar ? 1 : 0));
     if (q && q !== bar) out[o.sy] = q;
   });
   return out;
@@ -263,7 +271,7 @@ export function scoreFromAnalyses(As0) {
   const keys = keysBySystem(As, key);
   res = As.map((A, p) => buildPage(A, keys[p], null, sysSize));
   const pages = () => res.map((R) => R.page);
-  const r1 = analyseAll(pages(), { beats: 4, beatType: 4, voicesSeq: true }), cnt = {}; // (el compás, con lo que suma cada voz leída nota a nota: sin ajustar a nada)
+  const pianoFit = {}, r1 = analyseAll(pages(), { beats: 4, beatType: 4, voicesSeq: true, pianoFit }), cnt = {}; // (el compás, con lo que suma cada voz leída nota a nota: sin ajustar a nada)
   Object.keys(r1.barSum).forEach((k) => { const q = Math.round(r1.barSum[k] * 4) / 4; cnt[q] = (cnt[q] || 0) + 1; });
   // Solo compases que existen (en negras): 3/8, 2/4, 3/4, 4/4, 9/8, 5/4, 6/4 o 12/8.
   const OK = [1.5, 2, 3, 4, 4.5, 5, 6];
@@ -278,7 +286,9 @@ export function scoreFromAnalyses(As0) {
     const bot = +top(bv, (a, b) => bv[b] - bv[a]), t = bar * bot / 4;
     if (bot && Math.abs(t - Math.round(t)) < 0.01 && [2, 3, 4, 5, 6, 7, 9, 12].indexOf(Math.round(t)) >= 0) meter = [Math.round(t), bot];
   }
-  const full = meter[0] * 4 / meter[1], sysBar = barsBySystem(r1, bar, OK);
+  const bound = new Map(); // sistema con compás escrito en (casi) todos sus pentagramas → 4 (negras por compás) si es una «C» o «C» partida, si no 0
+  res.forEach((R, pi) => R.page.systems.forEach((sy, si) => { const H = sy.map((q) => (As[pi].hdr || [])[R.page.staves.indexOf(q)]).filter(Boolean), T = H.filter((h) => h.time); if (H.length && (H.length <= 3 ? T.length === H.length : T.length >= H.length * 0.75)) { const cs = T.filter((h) => h.tsBox && h.tsBox.c); bound.set(pi + ':' + si, cs.length === T.length ? 4 : 0); } }));
+  const full = meter[0] * 4 / meter[1], sysBar = barsBySystem(r1, bar, OK, pianoFit, bound);
   const meterOf = Object.keys(sysBar).length ? (pi, si) => (sysBar[pi + ':' + si] ? meterOfBar(sysBar[pi + ':' + si]) : meter) : null;
   const opts = { beats: meter[0], beatType: meter[1], meterOf };
   const flips = new Set();

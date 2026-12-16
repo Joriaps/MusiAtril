@@ -610,6 +610,31 @@ function analyse(pages, opts = {}) {
           })); });
           if (bp) { set(bp[0], bp[1]); set(bp[2], bp[3]); }
         };
+        // Para deducir el compás de un número de piano solo (opts.pianoFit): con cada duración posible, en cuántos compases
+        // hay una cadena de notas de algún pentagrama que llena justo esa duración y llega hasta su última nota, y es la que
+        // más notas encadena.
+        if (opts.pianoFit) {
+          const fit = {}, cand = [1.5, 2, 3, 4, 6];
+          let n = 0;
+          Object.keys(byBar).forEach((b) => {
+            if (opts.pickup && isFirst && +b === Object.keys(byBar).map(Number).sort((p, q) => p - q)[0]) return;
+            const per = byBar[b], x0 = Math.min(...[].concat(...Object.values(per)).map((e) => e.x));
+            n++;
+            // (la que encadena más notas de su pentagrama: una más corta encaja también saltándose notas)
+            const cov = {};
+            cand.forEach((F) => {
+              cov[F] = Math.max(0, ...Object.keys(per).map((ai) => {
+                const E = per[ai].slice().sort((p, q) => p.x - q.x), sp = accPend[ai].sp, c = chainOf(E, F, sp, x0);
+                if (!c || E.some((e) => e.x > c[c.length - 1].e.x + sp * 1.1)) return 0;
+                const cols = E.filter((e, j) => !j || e.x - E[j - 1].x > sp * 0.5).length;
+                return c.length / Math.max(1, cols);
+              }));
+            });
+            const best = Math.max(...cand.map((F) => cov[F]));
+            if (best > 0) cand.forEach((F) => { if (cov[F] > best - 0.01) fit[F] = (fit[F] || 0) + 1; });
+          });
+          opts.pianoFit[pi + ':' + si] = { n, fit };
+        }
         let bar0 = sysStart;
         const bis = Object.keys(byBar).map(Number).sort((a, b) => a - b), firstBi = bis[0];
         // Un compás solo puede valer por dos (falta una barra) si es mucho más ancho que los otros del sistema.
@@ -861,7 +886,7 @@ export function analyseAll(pages, opts = {}) {
 }
 
 // Versión del lector: si cambia, se vuelven a leer las partituras guardadas.
-export const VERSION = 32;
+export const VERSION = 33;
 
 // Nombres de las voces a partir del nombre de cada pentagrama (S., A., Veu 1, Piano…).
 const ABBR = [[/^(s|sop|soprano|soprani|tiples?)\.?$/i, 'Soprano'], [/^(a|c|alt|alto|contralt|contralto)\.?$/i, 'Contralto'], [/^(t|ten|tenor|tenore)\.?$/i, 'Tenor'], [/^(b|bs|bajo|baix|bass|basso|bar)\.?$/i, 'Bajo'], [/^(p|pno|piano)\.?$/i, 'Piano']];

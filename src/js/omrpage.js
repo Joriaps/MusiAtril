@@ -24,20 +24,23 @@ export function analysePage(img) {
   const timeSig = (s, from) => {
     const sp = s.sp, top = (x) => s.lineY(0, x), cs = cc.comps.filter((c) => { const cx = (c.x0 + c.x1) / 2; return c.n > 3 && cx > from && cx < from + sp * 10 && c.y1 > top(cx) - sp * 0.6 && c.y0 < top(cx) + sp * 4.6 && c.y1 - c.y0 < sp * 4.8; }).sort((a, b) => a.x0 - b.x0);
     const groups = [];
-    cs.forEach((c) => { const g = groups[groups.length - 1]; if (g && c.x0 <= g.x1 + 1) { g.x1 = Math.max(g.x1, c.x1); g.y0 = Math.min(g.y0, c.y0); g.y1 = Math.max(g.y1, c.y1); } else groups.push({ x0: c.x0, x1: c.x1, y0: c.y0, y1: c.y1 }); });
+    cs.forEach((c) => { const g = groups[groups.length - 1]; if (g && c.x0 <= g.x1 + 1) { g.x1 = Math.max(g.x1, c.x1); g.y0 = Math.min(g.y0, c.y0); g.y1 = Math.max(g.y1, c.y1); g.parts.push(c); } else groups.push({ x0: c.x0, x1: c.x1, y0: c.y0, y1: c.y1, parts: [c] }); });
+    // (becuadros o bemoles de un cambio de armadura: trazos estrechos de 2,5 a 3,4 espacios, uno al lado del otro; una cifra
+    // o la «C» no tienen ninguna pieza así)
+    const accLike = (g) => (g.parts || []).some((c) => (c.y1 - c.y0) / sp > 2.45 && (c.y1 - c.y0) / sp < 3.4 && (c.x1 - c.x0 + 1) / sp < 0.75);
     // (dos cifras una sobre otra: ningún trazo vertical pasa de una a la otra; la plica de un acorde, sí)
     // (y nada sigue en vertical por encima o por debajo de la forma: la plica de un acorde, partido al borrar las líneas)
     const stemmy = (g) => { for (let x = g.x0; x <= g.x1; x++) { let u = 0, d = 0; while (u <= sp && cl.b[(g.y0 - 1 - u) * cl.w + x]) u++; while (d <= sp && cl.b[(g.y1 + 1 + d) * cl.w + x]) d++; if (u > sp || d > sp) return true; } return false; };
     // (más de 3 espacios: el 4 con el 3 tocándose en la línea del medio llega a 2,5; la plica de un acorde, a 3,5 o más.
     // Solo con buena resolución: en una copia de poca, las dos cifras se funden en un trazo tan largo y fino como una plica)
     const tall = (g) => { if (sp < 30) return false; for (let x = g.x0; x <= g.x1; x++) { let run = 0; for (let y = g.y0; y <= g.y1; y++) { if (cl.b[y * cl.w + x]) { if (++run > sp * 3) return true; } else run = 0; } } return false; };
-    const digits = groups.filter((g) => { const t = top((g.x0 + g.x1) / 2), wd = (g.x1 - g.x0 + 1) / sp; return wd > 0.9 && wd < 2.2 && Math.abs(g.y0 - t) < sp * 0.45 && Math.abs(g.y1 - (t + sp * 4)) < sp * 0.45 && !tall(g) && !stemmy(g); })[0];
+    const digits = groups.filter((g) => { const t = top((g.x0 + g.x1) / 2), wd = (g.x1 - g.x0 + 1) / sp; return wd > 0.9 && wd < 2.2 && Math.abs(g.y0 - t) < sp * 0.45 && Math.abs(g.y1 - (t + sp * 4)) < sp * 0.45 && (sp < 30 || (g.y1 - g.y0) / sp >= 3.6) && !tall(g) && !stemmy(g) && !accLike(g); })[0]; // (un silencio de negra justo tras la armadura mide unos 3,4 espacios; las cifras, 4 o más; con poca resolución no se mira)
     if (digits) return digits;
     // «C» (4/4) o «¢» (2/2): una forma entre la segunda y la cuarta línea (la ¢ con su raya, más alta), justo después
     // de la armadura; si no, la «C» se leía como una redonda y todo iba un compás desplazado.
     // (al borrar las líneas la «C» puede quedar en dos trozos: se prueban también dos seguidos muy juntos; los
     // bemoles de la armadura juntos no llegan a 1,3 espacios de ancho)
-    const both = groups.concat(groups.slice(1).map((g, i) => { const f = groups[i]; return g.x0 - f.x1 < sp * 0.5 ? { x0: f.x0, x1: g.x1, y0: Math.min(f.y0, g.y0), y1: Math.max(f.y1, g.y1) } : null; }).filter(Boolean));
+    const both = groups.concat(groups.slice(1).map((g, i) => { const f = groups[i]; return g.x0 - f.x1 < sp * 0.5 ? { x0: f.x0, x1: g.x1, y0: Math.min(f.y0, g.y0), y1: Math.max(f.y1, g.y1), parts: f.parts.concat(g.parts) } : null; }).filter(Boolean));
     // La «C» está abierta por la derecha: en su fila del centro hay tinta a la izquierda y nada en el tercio derecho
     // (un acorde o una nota tienen tinta de lado a lado).
     // (alguna fila cerca del centro con tinta a la izquierda y ninguna en el tercio derecho; la línea del centro se
@@ -45,9 +48,9 @@ export function analysePage(img) {
     const open = (g) => { const w = g.x1 - g.x0 + 1, m = (g.y0 + g.y1) / 2; for (let y = Math.round(m - sp * 0.4); y <= m + sp * 0.4; y++) { let l = 0, r = 0; for (let x = g.x0; x <= g.x1; x++) if (cl.b[y * cl.w + x]) { if (x < g.x0 + w * 0.3) l++; else if (x > g.x0 + w * 0.7) r++; } if (l > 0 && !r) return true; } return false; };
     // La raya de la «¢»: tinta seguida en el centro de la forma casi de arriba abajo (una blanca con plica la tiene a un lado).
     const bar = (g) => { const w = g.x1 - g.x0 + 1; for (let x = Math.round(g.x0 + w * 0.35); x <= g.x0 + w * 0.65; x++) { let n = 0; for (let y = g.y0; y <= g.y1; y++) if (cl.b[y * cl.w + x]) n++; if (n > (g.y1 - g.y0) * 0.7) return true; } return false; };
-    const c = both.filter((g) => { const t = top((g.x0 + g.x1) / 2), wd = (g.x1 - g.x0 + 1) / sp; return wd > 1.3 && wd < 2.1 && g.x0 < from + sp * 7 && Math.abs((g.y0 + g.y1) / 2 - (t + sp * 2)) < sp * 0.35 && (g.y1 - g.y0) / sp > 1.6 && (g.y1 - g.y0) / sp < 2.5 && open(g) && !stemmy(g); })[0];
+    const c = both.filter((g) => { const t = top((g.x0 + g.x1) / 2), wd = (g.x1 - g.x0 + 1) / sp; return wd > 1.3 && wd < 2.1 && g.x0 < from + sp * 7 && Math.abs((g.y0 + g.y1) / 2 - (t + sp * 2)) < sp * 0.35 && (g.y1 - g.y0) / sp > 1.6 && (g.y1 - g.y0) / sp < 2.5 && open(g) && !stemmy(g) && !accLike(g); })[0];
     if (c) { c.c = true; return c; }
-    const cut = both.filter((g) => { const t = top((g.x0 + g.x1) / 2), wd = (g.x1 - g.x0 + 1) / sp; return wd > 1.3 && wd < 2.1 && g.x0 < from + sp * 7 && Math.abs((g.y0 + g.y1) / 2 - (t + sp * 2)) < sp * 0.5 && (g.y1 - g.y0) / sp >= 2.5 && (g.y1 - g.y0) / sp < 3.8 && bar(g) && !stemmy(g); })[0];
+    const cut = both.filter((g) => { const t = top((g.x0 + g.x1) / 2), wd = (g.x1 - g.x0 + 1) / sp; return wd > 1.3 && wd < 2.1 && g.x0 < from + sp * 7 && Math.abs((g.y0 + g.y1) / 2 - (t + sp * 2)) < sp * 0.5 && (g.y1 - g.y0) / sp >= 2.5 && (g.y1 - g.y0) / sp < 3.8 && bar(g) && !stemmy(g) && !accLike(g); })[0];
     if (cut) { cut.c = 2; return cut; }
     return null;
   };
@@ -93,7 +96,8 @@ export function analysePage(img) {
     const sp = st[i].sp, near = heads.filter((h) => h.staff === i && h.x > hd.end - sp * 0.5 && h.x < hd.end + sp * 4.2);
     const up = near.filter((h) => h.step >= 0 && h.step <= 4), dn = near.filter((h) => h.step >= 4 && h.step <= 8);
     // (las cifras no llevan plica: un acorde con plica al empezar el sistema es música)
-    const pair = up.find((a) => !a.up && !a.dn && dn.some((b) => b !== a && !b.up && !b.dn && Math.abs(b.x - a.x) < sp * 1.2 && b.step - a.step >= 3));
+    // (y las dos cifras leídas como cabezas caen hacia la 2.ª y la 4.ª línea, sin nada entre ellas: un acorde lleva notas en medio)
+    const pair = up.find((a) => !a.up && !a.dn && Math.abs(a.step - 2) <= 1 && dn.some((b) => b !== a && !b.up && !b.dn && Math.abs(b.x - a.x) < sp * 1.2 && b.step - a.step >= 3 && Math.abs(b.step - 6) <= 1 && !near.some((c) => c !== a && c !== b && Math.abs(c.x - a.x) < sp * 1.2 && c.step > a.step && c.step < b.step)));
     if (pair) hd.cand = { end: Math.max(...near.filter((h) => Math.abs(h.x - pair.x) < sp * 0.9).map((h) => h.x)) + sp * 0.8, x: pair.x };
     // Compás «C» (o «C» partida): una forma de unos dos espacios de alto centrada en la línea del medio, justo tras la armadura.
     if (!hd.time && !hd.cand) {
@@ -162,7 +166,9 @@ export function analysePage(img) {
     const out = [];
     let ok = true, changed = false;
     groups0.forEach((g) => {
-      if (inOne(g)) { if (g.length < period) changed = true; return; }
+      // (no si la tanda junta dos sistemas seguros: la línea del principio cierra cada uno; pasa con el piano que lleva la
+      // mano izquierda en clave de sol en unos sistemas y no en otros)
+      if (inOne(g)) { if (g.length < period) { if (g.sure && g.length >= 2 && groups0.some((o) => o !== g && o.sure && o.length >= 2 && inOne(o) && chunk(o[0]) === chunk(g[0]))) ok = false; changed = true; } return; }
       if (whole(g) && (g.length / period >= 3 || period >= 3)) { changed = true; return; }
       if (whole(g)) { out.push(g); return; }
       ok = false;
