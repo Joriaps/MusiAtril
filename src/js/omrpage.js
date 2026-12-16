@@ -28,8 +28,9 @@ export function analysePage(img) {
     // (dos cifras una sobre otra: ningún trazo vertical pasa de una a la otra; la plica de un acorde, sí)
     // (y nada sigue en vertical por encima o por debajo de la forma: la plica de un acorde, partido al borrar las líneas)
     const stemmy = (g) => { for (let x = g.x0; x <= g.x1; x++) { let u = 0, d = 0; while (u <= sp && cl.b[(g.y0 - 1 - u) * cl.w + x]) u++; while (d <= sp && cl.b[(g.y1 + 1 + d) * cl.w + x]) d++; if (u > sp || d > sp) return true; } return false; };
-    // (solo con buena resolución: en una copia de poca, las dos cifras se funden en un trazo tan largo y fino como una plica)
-    const tall = (g) => { if (sp < 30) return false; for (let x = g.x0; x <= g.x1; x++) { let run = 0; for (let y = g.y0; y <= g.y1; y++) { if (cl.b[y * cl.w + x]) { if (++run > sp * 2.4) return true; } else run = 0; } } return false; };
+    // (más de 3 espacios: el 4 con el 3 tocándose en la línea del medio llega a 2,5; la plica de un acorde, a 3,5 o más.
+    // Solo con buena resolución: en una copia de poca, las dos cifras se funden en un trazo tan largo y fino como una plica)
+    const tall = (g) => { if (sp < 30) return false; for (let x = g.x0; x <= g.x1; x++) { let run = 0; for (let y = g.y0; y <= g.y1; y++) { if (cl.b[y * cl.w + x]) { if (++run > sp * 3) return true; } else run = 0; } } return false; };
     const digits = groups.filter((g) => { const t = top((g.x0 + g.x1) / 2), wd = (g.x1 - g.x0 + 1) / sp; return wd > 0.9 && wd < 2.2 && Math.abs(g.y0 - t) < sp * 0.45 && Math.abs(g.y1 - (t + sp * 4)) < sp * 0.45 && !tall(g) && !stemmy(g); })[0];
     if (digits) return digits;
     // «C» (4/4) o «¢» (2/2): una forma entre la segunda y la cuarta línea (la ¢ con su raya, más alta), justo después

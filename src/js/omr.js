@@ -922,7 +922,8 @@ export function findSmall(cl, cc, staves, heads, verts) {
     }
     if (used(c, sp) || c.n < sp * sp * 0.15) return;
     // Silencio de redonda o de blanca: bloque macizo bajo/sobre la línea del centro.
-    if (wd > 0.7 && wd < 1.7 && ht > 0.25 && ht < 0.75 && fill > 0.65 && step > 0.5 && step < 7.5) {
+    // (algo más alto si es un rectángulo macizo: con un trozo de la línea de la que cuelga llega a 0,8; una cabeza es un óvalo)
+    if (wd > 0.7 && wd < 1.7 && ht > 0.25 && (ht < 0.75 || (ht < 0.95 && fill > 0.85)) && fill > 0.65 && step > 0.5 && step < 7.5) {
       // El de redonda cuelga de una línea; el de blanca se apoya en ella (en dos voces van más arriba o más abajo).
       const t0 = (c.y0 - s.lineY(0, cx)) / (sp / 2), t1 = (c.y1 - s.lineY(0, cx)) / (sp / 2), off = (v) => Math.abs(v / 2 - Math.round(v / 2)) * 2;
       const kind = off(t1) + 0.3 < off(t0) ? 2 : off(t0) + 0.3 < off(t1) ? 'W' : step < 3.2 ? 'W' : 2;
@@ -1076,7 +1077,10 @@ export function groupSystems2(cl, staves, verts, heads) {
       const a = bars[i - 1], b = bars[i], sp = s.sp;
       const match = a.filter((x) => b.some((y) => Math.abs(x - y) < sp * 0.6)).length;
       const aligned = a.length >= 2 && b.length >= 2 && match >= Math.min(a.length, b.length) * 0.6;
-      joined = aligned || span(i) || leftLine(i);
+      // (o esa línea seguida fila a fila por el hueco: entre solistas y coro el hueco, con tres líneas de letra, es enorme
+      // y la línea no sale como una vertical suelta)
+      const p = staves[i - 1], xl = Math.round(Math.min(p.x0, s.x0));
+      joined = aligned || span(i) || leftLine(i) || traceDown(xl, Math.round(p.lineY(4, xl)), Math.round(s.lineY(0, xl)), sp);
     }
     if (joined) groups[groups.length - 1].push(i); else groups.push([i]);
   });
