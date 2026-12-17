@@ -285,8 +285,19 @@ export function buildPage(A, keyVote, flips, sysSize) {
   const G = (c, x, y, i, w) => glyphs.push({ c, x, y, w: w || st[i].sp, size: st[i].sp * 4, font: 'omr', staff: vst[i] });
   // Plicas: con las cabezas, ajustadas a donde las espera el lector digital.
   const stemOf = new Map();
+  // Dos voces en la misma columna: la plica que sube de la de arriba y la que baja de la de abajo salen como una sola raya
+  // vertical. El lector digital busca una plica que acabe en la cabeza; esa sigue más allá y la corchea quedaba en negra.
+  // Se parte en dos, cada trozo desde su cabeza.
+  const split = new Map();
+  heads.forEach((hu) => {
+    const v = hu.up;
+    if (!v || split.has(v)) return;
+    const hd = heads.find((o) => o !== hu && o.dn === v && o.y > hu.y + st[hu.staff].sp * 0.3);
+    if (hd) split.set(v, { up: { x: v.x, y0: v.y0, y1: hu.y, wd: v.wd }, dn: { x: v.x, y0: hd.y, y1: v.y1, wd: v.wd } });
+  });
+  const upOf = (h) => (h.up && split.has(h.up) ? split.get(h.up).up : h.up), dnOf = (h) => (h.dn && split.has(h.dn) ? split.get(h.dn).dn : h.dn);
   heads.forEach((h) => {
-    const i = h.staff, sp = st[i].sp, v = h.up || h.dn;
+    const i = h.staff, sp = st[i].sp, v = upOf(h) || dnOf(h);
     let gx = h.x - sp * 0.62;
     if (h.up) gx = h.up.x - sp * 1.33; else if (h.dn) gx = h.dn.x;
     h.id = i + ':' + Math.round(h.x / 4) + ':' + h.step;
@@ -294,9 +305,9 @@ export function buildPage(A, keyVote, flips, sysSize) {
     G(!hollow ? 0xCF : v ? 0xFA : 0x77, gx, vy(i, h.x, h.y), i, sp * 1.25);
     if (v && !stemOf.has(v)) stemOf.set(v, { i, beams: h.beams || 0, up: !!h.up });
     else if (v) stemOf.get(v).beams = Math.max(stemOf.get(v).beams, h.beams || 0);
-    if (h.up && h.dn && !stemOf.has(h.dn)) stemOf.set(h.dn, { i, beams: h.beamsDn || 0, up: false });
+    if (h.up && h.dn && !stemOf.has(dnOf(h))) stemOf.set(dnOf(h), { i, beams: h.beamsDn || 0, up: false });
   });
-  verts.forEach((v) => {
+  [].concat(...verts.map((v) => (split.has(v) ? [split.get(v).up, split.get(v).dn] : [v]))).forEach((v) => {
     const s = stemOf.get(v), iTop = s ? s.i : nearStaff(v.x, v.y0), iBot = s ? s.i : nearStaff(v.x, v.y1);
     const a = vy(iTop, v.x, v.y0), z = vy(iBot, v.x, v.y1);
     V.push({ x: v.x, y0: Math.min(a, z), y1: Math.max(a, z), w: v.wd });

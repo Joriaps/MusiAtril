@@ -202,7 +202,9 @@ export function findVerticals(cl, met) {
   });
   // (una línea larga en un escaneo algo torcido se ve más ancha: una barra que cruza todo el coro, de 2.000 px, con
   // medio grado de giro ocupa 15 px más; se le deja ese margen según lo larga que es)
-  return out.filter((v) => v.xb - v.xa + 1 <= met.space * 0.4 + (v.y1 - v.y0) * 0.008).map((v) => ({ x: (v.xa + v.xb) / 2, y0: v.y0, y1: v.y1, wd: v.xb - v.xa + 1 }));
+  // (con poca resolución, donde la barra inclinada toca la plica las columnas de al lado también son largas: la plica sale
+  // de 4 px con 9 px entre líneas; al menos 4,5 px)
+  return out.filter((v) => v.xb - v.xa + 1 <= Math.max(met.space * 0.4, 4.5) + (v.y1 - v.y0) * 0.008).map((v) => ({ x: (v.xa + v.xb) / 2, y0: v.y0, y1: v.y1, wd: v.xb - v.xa + 1 }));
 }
 
 // Plica suelta (sin nota) con una mancha maciza en su punta, del lado de la cabeza (a la derecha arriba si baja, a la

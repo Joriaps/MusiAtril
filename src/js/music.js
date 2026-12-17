@@ -493,7 +493,24 @@ function analyse(pages, opts = {}) {
           const runs = [];
           es.forEach((e, j) => { const r = runs[runs.length - 1]; if (r && Math.abs(es[j - 1].q - e.q) < 1e-6 && e.q <= 0.5) r.push(e); else runs.push([e]); });
           const ok = runs.filter((r) => r[0].q <= 0.5 && r.length >= 3 && r.length % 3 === 0 && Math.abs(r.length / 3 * r[0].q - (sum - full)) < 0.01);
-          if (ok.length === 1) ok[0].forEach((e) => { e.q = e.q * 2 / 3; });
+          if (ok.length === 1) { ok[0].forEach((e) => { e.q = e.q * 2 / 3; }); return; }
+          // Corcheas leídas como negras (no se vio la barra que las une, o la plica): si sobra justo media parte por cada
+          // una de una tirada de negras seguidas, más juntas que las otras negras del compás, son corcheas.
+          const n = Math.round((sum - full) / 0.5);
+          if (Math.abs(n * 0.5 - (sum - full)) > 0.01 || n < 2 || n > 8) return;
+          const isQ = (e) => e.ns && Math.abs(e.q - 1) < 1e-6 && e.ns.every((m) => m.d !== undefined && m.sx !== null);
+          let best = null;
+          for (let j = 0; j + n <= es.length; j++) {
+            const win = es.slice(j, j + n);
+            if (!win.every(isQ)) continue;
+            const gap = (win[n - 1].x - win[0].x) / (n - 1);
+            if (!best || gap < best.gap) best = { j, gap, win };
+          }
+          if (!best) return;
+          const others = es.filter((e, j) => isQ(e) && (j < best.j || j >= best.j + n));
+          const og = others.length >= 2 ? (() => { const gs = []; for (let j = 1; j < es.length; j++) if (isQ(es[j - 1]) && isQ(es[j]) && !best.win.includes(es[j])) gs.push(es[j].x - es[j - 1].x); return gs.length ? gs.sort((p, q) => p - q)[gs.length >> 1] : null; })() : null;
+          if (og !== null && best.gap > og * 0.75) return;
+          best.win.forEach((e) => { e.q = 0.5; });
         });
       });
       // Compás en el que una de las dos voces no tiene nada escrito: calla lo que dura el compás en la otra
@@ -886,7 +903,7 @@ export function analyseAll(pages, opts = {}) {
 }
 
 // Versión del lector: si cambia, se vuelven a leer las partituras guardadas.
-export const VERSION = 33;
+export const VERSION = 34;
 
 // Nombres de las voces a partir del nombre de cada pentagrama (S., A., Veu 1, Piano…).
 const ABBR = [[/^(s|sop|soprano|soprani|tiples?)\.?$/i, 'Soprano'], [/^(a|c|alt|alto|contralt|contralto)\.?$/i, 'Contralto'], [/^(t|ten|tenor|tenore)\.?$/i, 'Tenor'], [/^(b|bs|bajo|baix|bass|basso|bar)\.?$/i, 'Bajo'], [/^(p|pno|piano)\.?$/i, 'Piano']];
