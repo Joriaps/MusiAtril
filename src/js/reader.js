@@ -586,6 +586,10 @@ export function openReader(root, o) {
       resized: (hgt) => { if (Math.abs(hgt - lift) > 2) { lift = hgt; offset = Math.min(offset, overflow()); scroll(); } },
       close: closePanel,
     });
+    // Mientras se escucha, la barra de arriba solo estorba (tapa el principio de la página que se sigue): fuera. Al
+    // cerrar el reproductor vuelve.
+    clearTimeout(barTimer);
+    bar.classList.add('hidden');
   }
   function closePanel() {
     if (!panel) return;
