@@ -92,6 +92,19 @@ export function analysePage(img) {
   let heads = attachStems(findHeads(cl, met, st, bin), verts, st, cl);
   verts = joinPieces(verts, heads, met); // (barras de fotocopia a trozos: una línea)
   heads = orphanStems(heads, verts, st, bin); // (plica sin nota con la cabeza medio tapada o estrecha)
+  // «Redonda» encerrada entre dos rayas verticales largas (las dos barras de una doble barra o de un signo de repetición,
+  // o una barra de compás y la plica de la nota de al lado): es el hueco blanco entre ellas y las líneas del pentagrama,
+  // no una nota. A una redonda de verdad no la atraviesa ninguna raya por los lados.
+  const boxed = (h) => {
+    if (h.kind !== 'hueca' || h.up || h.dn) return false;
+    // (en la imagen sin líneas: alguna columna a cada lado con tinta seguida de 0,8 espacios por encima a 0,8 por debajo;
+    // la barra gruesa no está entre las verticales, se descarta por ancha)
+    const sp = st[h.staff].sp, y0 = Math.round(h.y - sp * 0.8), y1 = Math.round(h.y + sp * 0.8);
+    const col = (x) => { for (let y = y0; y <= y1; y++) if (!cl.b[y * cl.w + x]) return false; return true; };
+    const side = (sg) => { for (let d = Math.round(sp * 0.25); d <= Math.round(sp * 0.95); d++) if (col(Math.round(h.x + sg * d))) return true; return false; };
+    return side(-1) && side(1);
+  };
+  heads = heads.filter((h) => !boxed(h));
   hdr.forEach((hd, i) => {
     const sp = st[i].sp, near = heads.filter((h) => h.staff === i && h.x > hd.end - sp * 0.5 && h.x < hd.end + sp * 4.2);
     const up = near.filter((h) => h.step >= 0 && h.step <= 4), dn = near.filter((h) => h.step >= 4 && h.step <= 8);

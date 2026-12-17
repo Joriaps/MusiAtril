@@ -919,7 +919,8 @@ export function findSmall(cl, cc, staves, heads, verts) {
     // forma manda; es un silencio y esa «nota» se quita.
     const r8 = ht > 1.1 && ht <= 2.4 && wd > 0.5 && wd < 1.45 && step > 1 && step < 7 && fill > 0.18 && fill < 0.6;
     const on = heads.filter((h) => h.staff === si && h.x >= c.x0 - sp * 0.2 && h.x <= c.x1 + sp * 0.2 && h.y >= c.y0 && h.y <= c.y1);
-    if (r8 && on.length === 1 && on[0].kind === 'llena' && !on[0].up && !on[0].dn && on[0].y < cy && !verts.some((v) => v.x >= c.x0 && v.x <= c.x1 && v.y0 <= c.y1 && v.y1 >= c.y0)) {
+    if (r8 && on.length === 1 && // (la bolita puede salir hueca: una redonda de verdad no tiene el rabito del silencio)
+      !on[0].up && !on[0].dn && on[0].y < cy && !verts.some((v) => v.x >= c.x0 && v.x <= c.x1 && v.y0 <= c.y1 && v.y1 >= c.y0)) {
       on[0].rest = true; rests.push({ staff: si, x: c.x0, y: cy, kind: 0.5 }); return;
     }
     if (used(c, sp) || c.n < sp * sp * 0.15) return;
