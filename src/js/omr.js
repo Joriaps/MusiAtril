@@ -1033,6 +1033,26 @@ export function findAccidentals(cl, cc, staves, headerEnd) {
     out.push({ staff: si, x: c.x0, x1: c.x1, y, kind });
     erase.push(c); c.acc = { y, staff: si }; // (para que luego no se tome por un silencio)
   });
+  // Becuadro o sostenido partido en dos: sus barritas caen sobre las líneas del pentagrama y al borrarlas cada mitad (un
+  // trazo con un trozo de barra) queda suelta. Dos piezas altas y estrechas pegadas, una al lado de la otra, son uno.
+  const tall = cc.comps.filter((c) => !c.acc && c.n > 3).map((c) => {
+    const cx = (c.x0 + c.x1) / 2, cy = (c.y0 + c.y1) / 2;
+    const si = staves.findIndex((s) => cx > headerEnd[staves.indexOf(s)] && cx <= s.x1 && cy > s.lineY(0, cx) - s.sp * 2.5 && cy < s.lineY(4, cx) + s.sp * 2.5);
+    if (si < 0) return null;
+    const sp = staves[si].sp, ht = (c.y1 - c.y0 + 1) / sp, wd = (c.x1 - c.x0 + 1) / sp;
+    return ht >= 1.5 && ht <= 3.2 && wd <= 0.5 ? { c, si, sp } : null;
+  }).filter(Boolean).sort((p, q) => p.c.x0 - q.c.x0);
+  tall.forEach((A, k) => {
+    const B = tall.find((q, j) => j > k && q.si === A.si && !q.c.acc && q.c.x0 >= A.c.x0 && q.c.x0 - A.c.x1 <= Math.max(2, A.sp * 0.15) && Math.min(q.c.y1, A.c.y1) > Math.max(q.c.y0, A.c.y0));
+    if (!B || A.c.acc) return;
+    const a = A.c, z = B.c, sp = A.sp, gap = z.x0 - a.x1, ov = Math.min(a.y1, z.y1) - Math.max(a.y0, z.y0);
+    if (gap < 0 || gap > Math.max(2, sp * 0.15) || ov < Math.min(a.y1 - a.y0, z.y1 - z.y0) * 0.5) return;
+    const y0 = Math.min(a.y0, z.y0), y1 = Math.max(a.y1, z.y1);
+    if ((y1 - y0 + 1) / sp > 3.6 || (z.x1 - a.x0 + 1) / sp > 1.25) return;
+    const off = ((a.y0 - z.y0) + (a.y1 - z.y1)) / 2 / sp, kind = Math.abs(off) > 0.35 ? 'n' : '#', y = (y0 + y1) / 2;
+    out.push({ staff: A.si, x: a.x0, x1: z.x1, y, kind });
+    [a, z].forEach((c) => { erase.push(c); c.acc = { y, staff: A.si }; });
+  });
   // Borrarlas de la imagen limpia.
   erase.forEach((c) => { for (let y = c.y0; y <= c.y1; y++) for (let x = c.x0; x <= c.x1; x++) if (cc.lab[y * w + x] === c.id) b[y * w + x] = 0; });
   if (erase.length) INTEG.delete(cl); // (la suma de tinta guardada era de antes de borrarlas: las notas se buscaban aún con ellas)

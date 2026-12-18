@@ -105,6 +105,9 @@ export function analysePage(img) {
     return side(-1) && side(1);
   };
   heads = heads.filter((h) => !boxed(h));
+  // Cabeza dentro de la caja de una alteración ya leída: es el hueco del sostenido o del becuadro visto en la imagen con
+  // líneas (las blancas de trazo fino se buscan allí, y ahí la alteración no se ha borrado). La nota va siempre a su derecha.
+  heads = heads.filter((h) => !accs.some((a) => a.staff === h.staff && h.x >= a.x - 1 && h.x <= a.x1 + 1 && Math.abs(h.y - a.y) < st[h.staff].sp * 1.3));
   hdr.forEach((hd, i) => {
     const sp = st[i].sp, near = heads.filter((h) => h.staff === i && h.x > hd.end - sp * 0.5 && h.x < hd.end + sp * 4.2);
     const up = near.filter((h) => h.step >= 0 && h.step <= 4), dn = near.filter((h) => h.step >= 4 && h.step <= 8);
