@@ -178,3 +178,6 @@ button.more { flex: none; min-height: 50px; padding: 6px 18px; font-size: 18px; 
 .prow.corto .ppos { min-width: 0; font-size: 18px; white-space: nowrap; }
 .pnota.corto { font-size: 14px; padding: 4px 8px; margin: 2px 0; }
 @media (max-width: 600px) { .player { padding: 6px 8px; } }
+/* «Reducir tamaño»: franjas antes / después */
+.bwbox { background: #fff; border: 1px solid #c9bfa8; border-radius: 6px; overflow: hidden; margin: 2px 0 10px; min-height: 60px; }
+.bwstrip { display: block; }

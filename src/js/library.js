@@ -9,6 +9,7 @@ import { newGroup, groupsTab } from './rehearsals.js';
 import { settingsTab } from './settings.js';
 import { helpTab } from './help.js';
 import { updateReady, applyUpdate } from './offline.js';
+import { reduceOne } from './reducir.js';
 
 const st = { tab: 'lib', folder: '', q: '', tag: '', sel: null, top: 0 };
 const DAY = 86400000;
@@ -174,7 +175,8 @@ function docMenu(d) {
     { text: 'Mover a otra carpeta', fn: () => moveDocs([d.id], home) },
     { text: 'Añadir a un ensayo', fn: () => toGroup([d.id], home) },
     { text: 'Añadir a un concierto', fn: () => toConcert([d.id], home) },
-    { text: 'Información', fn: () => modal(d.name, h('div', null, h('p', { text: 'Tamaño: ' + mb(d.size) }), h('p', { text: 'Páginas: ' + (d.pages || '—') }), h('p', { text: 'Añadida: ' + new Date(d.added).toLocaleDateString('es-ES') }), __WEB__ ? null : h('p', { text: 'Origen en el PC: ' + (d.src || '—') })), []) },
+    d.blob && !d.bw ? { text: 'Reducir tamaño (pasar a blanco y negro)', fn: () => reduceOne(d, home) } : null,
+    { text: 'Información', fn: () => modal(d.name, h('div', null, h('p', { text: 'Tamaño: ' + mb(d.size) + (d.bw ? ' · reducida a blanco y negro' : '') }), h('p', { text: 'Páginas: ' + (d.pages || '—') }), h('p', { text: 'Añadida: ' + new Date(d.added).toLocaleDateString('es-ES') }), __WEB__ ? null : h('p', { text: 'Origen en el PC: ' + (d.src || '—') })), []) },
     { text: 'Borrar del iPad', danger: true, fn: () => delDocs([d.id], home) },
   ]);
 }

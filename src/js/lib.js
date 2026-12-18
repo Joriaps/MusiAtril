@@ -49,7 +49,8 @@ export function setPage(id, page, pages) {
   return db.put('docs', id, d);
 }
 
-export function docByHash(hash) { return list('docs').filter((d) => d.hash === hash)[0] || null; }
+// ohash: huellas de los PDFs que tuvo antes (p. ej. el original de una reducida): volver a importarlo no la duplica.
+export function docByHash(hash) { return list('docs').filter((d) => d.hash === hash || (d.ohash && d.ohash.indexOf(hash) >= 0))[0] || null; }
 
 export function removeDocs(ids) {
   const set = {};

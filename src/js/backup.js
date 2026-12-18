@@ -61,6 +61,7 @@ function doc(d) {
     tags: arr(d.tags, 20, 'etiquetas').map((t) => str(t, 40, 'etiqueta')), src: str(d.src, 1000, 'origen'), size: int(d.size, 1, 300 * 1048576, 'tamaño'),
     hash: HASH.test(str(d.hash, 64, 'huella')) ? d.hash : bad('huella'), pages: int(d.pages, 0, 99999, 'páginas'), page: int(d.page, 1, 99999, 'página'),
     added: num(d.added, 0, 1e14, 'fecha'), opened: num(d.opened, 0, 1e14, 'fecha'), adj: adjs(d.adj),
+    ohash: arr(d.ohash || [], 5, 'huella').map((x) => (HASH.test(str(x, 64, 'huella')) ? x : bad('huella'))), bw: d.bw ? 1 : 0,
   };
 }
 function item(n) {
@@ -133,13 +134,13 @@ export function restore(o) {
   o.docs.forEach((d) => { hashes[d.hash] = 1; });
   o.docs.forEach((d) => {
     // Una ficha local solo puede recibir una de la copia: gana la del mismo PDF.
-    const same = docByHash(d.hash), at = same ? null : lib.docs[d.id];
+    const same = docByHash(d.hash) || d.ohash.map(docByHash).filter(Boolean)[0] || null, at = same ? null : lib.docs[d.id];
     const mine = at && !hashes[at.hash] ? at : null;
     // La misma partitura con otro PDF más nuevo en el iPad: se conserva su PDF.
     const keep = same || mine;
     const nid = same ? same.id : at && !mine ? db.newId() : d.id;
     map[d.id] = nid;
-    puts.push(Object.assign({}, d, { id: nid }, keep ? { blob: keep.blob, hash: keep.hash, size: keep.size, pages: keep.pages } : { blob: '' }));
+    puts.push(Object.assign({}, d, { id: nid }, keep ? { blob: keep.blob, hash: keep.hash, size: keep.size, pages: keep.pages, ohash: keep.ohash || [], bw: keep.bw || 0 } : { blob: '' }));
   });
   // Un bucle también podría salir de mezclar carpetas de aquí y de la copia.
   const merged = Object.assign({}, lib.folders);

@@ -56,6 +56,9 @@ export function helpTab(body, toLibrary) {
     'Si el iPad se queda sin espacio, puede borrar los datos de Atril. Por eso conviene guardar una copia de vez en cuando y siempre antes de un concierto.',
     __WEB__ ? 'Ve a «Opciones» y pulsa «Guardar copia en el iPad». Guarda carpetas, ensayos, conciertos y anotaciones, pero no los PDFs: no los borres de Drive.'
       : 'Ve a «Opciones» y pulsa «Copia completa al PC» con el ordenador encendido.');
+  sec('Que ocupen menos',
+    'Las partituras escaneadas ocupan mucho. En «Más» de una partitura, «Reducir tamaño» la pasa a blanco y negro: suele quedar en la décima parte y antes de cambiarla te enseña cómo se verá.',
+    'Para reducirlas todas de una vez: «Opciones», «Mostrar más opciones», «Reducir las escaneadas». Las hechas con un programa de música no se tocan: ya ocupan poco.');
   sec('Si algo no va bien',
     'Cierra Atril y vuelve a abrirla desde su icono. Tus partituras y anotaciones no se pierden.');
   box.appendChild(h('div', { class: 'tools' }, h('button', { class: 'main', click: toLibrary }, 'Volver a mis partituras')));

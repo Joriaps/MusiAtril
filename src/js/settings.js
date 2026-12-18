@@ -8,6 +8,7 @@ import { pairPen } from './notes.js';
 import { confirmar, elegir, modal, oops, pedir, progreso, toast } from './ui.js';
 import { runDiagnostics } from './diag.js';
 import { offlineCard } from './offline.js';
+import { reduceAll, candidates } from './reducir.js';
 
 // «Más opciones» sigue abierto al volver a esta pestaña en la misma sesión.
 let showMore = false;
@@ -55,6 +56,7 @@ export function settingsTab(body, root, home) {
       }).catch(oops),
     }, 'Máximo por PDF: ' + lib.prefs.maxMB + ' MB'));
     if (u.partials.length) b.appendChild(h('button', { click: () => confirmar('Descartar', 'Se borran los trozos de ' + u.partials.length + ' importación(es) sin terminar.', 'Descartar', true).then((y) => (y ? u.partials.reduce((p, x) => p.then(() => discard(x)), Promise.resolve()).then(home) : null)).catch(oops) }, 'Descartar importaciones a medias'));
+    if (candidates().length) b.appendChild(h('button', { click: () => reduceAll(home) }, 'Reducir las escaneadas'));
     space.appendChild(b);
   }).catch(oops);
 

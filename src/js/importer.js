@@ -3,6 +3,7 @@ import { h, clear, isPdf, mb, readFile } from './util.js';
 import * as db from './db.js';
 import { lib, list, create, change, docByHash, folderFor, usage } from './lib.js';
 import { Sha256 } from './sha256.js';
+import * as pagecache from './pagecache.js';
 import { pedir, confirmar, progreso, toast, oops, modal, elegir } from './ui.js';
 
 let token = '';
@@ -271,6 +272,33 @@ export function storePdf(doc, read, ctl) {
   return step(0).then(() => {
     if (sha.hex() !== doc.hash) throw new Error('el PDF de la copia está dañado');
     return commit(rec, {}, doc);
+  }).catch((e) => discard(rec).then(() => { throw e; }, () => { throw e; }));
+}
+// «Reducir tamaño»: el PDF nuevo (bytes) sustituye al guardado. Se recuerda la huella del original para reconocerlo si
+// se vuelve a importar o viene en una copia. Anotaciones, ajustes y lo leído para escuchar se conservan.
+export function replacePdf(old, data) {
+  const sha = new Sha256(), rec = { blob: db.newId(), size: data.length, hash: '', got: 0, name: old.name, local: 1 };
+  const n = Math.ceil(data.length / db.CHUNK);
+  const step = (i) => {
+    if (i >= n) return Promise.resolve();
+    const b = data.slice(i * db.CHUNK, (i + 1) * db.CHUNK).buffer;
+    sha.update(b);
+    const upd = Object.assign({}, rec, { got: i + 1 });
+    return db.tx(['chunks', 'imports'], 'readwrite', (s) => { s.chunks.put(b, db.chunkKey(rec.blob, i)); s.imports.put(upd, rec.blob); }).then(() => step(i + 1));
+  };
+  return step(0).then(() => {
+    const hash = sha.hex(), cur = lib.docs[old.id] || old;
+    const ohash = [cur.hash].concat(cur.ohash || []).filter((x, i, a) => x && x !== hash && a.indexOf(x) === i).slice(0, 5);
+    const doc = Object.assign({}, cur, { blob: rec.blob, size: data.length, hash, ohash, bw: 1 });
+    const shared = list('docs').some((o) => o.id !== cur.id && o.blob === cur.blob);
+    return db.tx(['docs', 'chunks', 'imports', 'meta'], 'readwrite', (s) => {
+      s.docs.put(doc, doc.id);
+      s.imports.delete(rec.blob);
+      if (cur.blob && !shared) s.chunks.delete(db.prefix(cur.blob));
+      // Lo leído para escuchar sigue valiendo: el lector de notas ve la misma imagen en blanco y negro.
+      const r = s.meta.get('musica/' + doc.id);
+      r.onsuccess = () => { const c = r.result; if (c && c.hash === cur.hash) s.meta.put(Object.assign({}, c, { hash }), 'musica/' + doc.id); };
+    }).then(() => { lib.docs[doc.id] = doc; if (!shared) pagecache.dropDoc(cur.blob); return doc; });
   }).catch((e) => discard(rec).then(() => { throw e; }, () => { throw e; }));
 }
 export { usage, change, oops };
