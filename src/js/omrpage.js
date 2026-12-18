@@ -97,10 +97,12 @@ export function analysePage(img) {
   // no una nota. A una redonda de verdad no la atraviesa ninguna raya por los lados.
   const boxed = (h) => {
     if (h.kind !== 'hueca' || h.up || h.dn) return false;
-    // (en la imagen sin líneas: alguna columna a cada lado con tinta seguida de 0,8 espacios por encima a 0,8 por debajo;
+    // (en la imagen sin líneas: alguna columna a cada lado con tinta seguida de 0,55 espacios por encima a 0,55 por debajo;
     // la barra gruesa no está entre las verticales, se descarta por ancha)
-    const sp = st[h.staff].sp, y0 = Math.round(h.y - sp * 0.8), y1 = Math.round(h.y + sp * 0.8);
-    const col = (x) => { for (let y = y0; y <= y1; y++) if (!cl.b[y * cl.w + x]) return false; return true; };
+    const sp = st[h.staff].sp, y0 = Math.round(h.y - sp * 0.55), y1 = Math.round(h.y + sp * 0.55); // (la barra acaba en la línea de abajo: con una «redonda» en el último espacio no pasa de ahí)
+    // (y que siga más allá de la cabeza, hasta 0,8 espacios por arriba o por abajo: el borde de una redonda de verdad no)
+    const runTo = (x, y, d) => { while (cl.b[y * cl.w + x]) y += d; return y; };
+    const col = (x) => { for (let y = y0; y <= y1; y++) if (!cl.b[y * cl.w + x]) return false; return h.y - runTo(x, y0, -1) >= sp * 0.8 || runTo(x, y1, 1) - h.y >= sp * 0.8; };
     const side = (sg) => { for (let d = Math.round(sp * 0.25); d <= Math.round(sp * 0.95); d++) if (col(Math.round(h.x + sg * d))) return true; return false; };
     return side(-1) && side(1);
   };
@@ -139,6 +141,11 @@ export function analysePage(img) {
       let m = 0, tot = 0;
       for (let x = Math.round(h.x - sp * 0.8); x <= Math.round(h.x + sp * 0.8); x++) { tot++; for (let d = -2; d <= 2; d++) if (bin.b[(y + d) * bin.w + x]) { m++; break; } }
       if (m / tot <= 0.75) return false;
+      // (y es una raya: en alguna fila, tinta seguida de lado a lado de la cabeza; una línea de letra llena la franja a
+      // trozos, pero no seguida)
+      let run = 0;
+      for (let d = -2; d <= 2 && run < sp * 1.3; d++) { let r = 0; for (let x = Math.round(h.x - sp * 0.8); x <= Math.round(h.x + sp * 0.8); x++) { r = bin.b[(y + d) * bin.w + x] ? r + 1 : 0; run = Math.max(run, r); } }
+      if (run < sp * 1.3 && h.kind === 'hueca' && !h.up && !h.dn) return false; // (solo a la «redonda» suelta, que es lo que parece una letra; las de plica, con la línea a trozos de un escaneo, valen)
     }
     return true;
   };
