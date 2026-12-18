@@ -781,14 +781,16 @@ export function countBeams(cl, h, sp, bin, s, T, down, hy) { // hy: la cabeza de
   // ¿Barra (la tinta sigue hacia otra plica) o corchete (se acaba enseguida)? Como en Audiveris, son cosas distintas.
   if (true) {
     const beamSide = (sg) => {
-      let hit = 0, tot = 0, yc = tip;
+      let hit = 0, tot = 0, yc = tip, thick = 0;
       for (let dx = Math.max(2, Math.round(sp * 0.15)); dx <= Math.round(sp * 2.0); dx++) { // pegada a la plica: la barra de las notas vecinas acaba antes
         const x = Math.round(v.x + sg * dx); if (x < 0 || x >= w) return false;
         tot++; let found = -1, bd = 1e9;
         for (let y = Math.round(yc - sp * 0.7); y <= Math.round(yc + sp * 0.7); y++) if (b[y * w + x] && Math.abs(y - yc) < bd) { bd = Math.abs(y - yc); found = y; }
-        if (found >= 0) { hit++; yc = yc * 0.7 + found * 0.3; }
+        if (found >= 0) { hit++; yc = yc * 0.7 + found * 0.3; let t = 1; for (let y = found + 1; b[y * w + x]; y++) t++; for (let y = found - 1; b[y * w + x]; y--) t++; thick += t; }
       }
-      return hit / tot > 0.9;
+      // (y gruesa: una barra mide medio espacio de alto; la ligadura que sale de la punta de la plica hacia la nota de al lado
+      // sigue igual de seguida, pero es una raya fina)
+      return hit / tot > 0.9 && thick / Math.max(1, hit) >= sp * 0.25;
     };
     if (!beamSide(-1) && !beamSide(1)) {
       // Corchetes: lóbulos que cruzan unas columnas a la derecha de la plica (en dos, por si al borrar una línea se llevó un trozo).
@@ -826,6 +828,25 @@ export function countBeams(cl, h, sp, bin, s, T, down, hy) { // hy: la cabeza de
           if (n && first <= sp * 1.5) got.push(Math.min(n, 2));
         }
         if (got.length >= Math.min(2, FLAGCOLS.length)) best = Math.min(...got);
+      }
+      // Ligadura que nace junto a la punta de la plica: cruza las mismas columnas que un corchete, pero sigue curvándose
+      // lejos hacia la derecha (hasta la nota siguiente); un corchete no pasa de un espacio y poco de la plica.
+      if (best) {
+        // (en la imagen con líneas, si la hay: al borrarlas la ligadura queda cortada donde cruza una; sin pasar por las líneas
+        // del pentagrama, que llegarían lejos de todas formas)
+        const B = bin ? bin.b : b, onL = (y, x) => s && [0, 1, 2, 3, 4].some((i) => Math.abs(y - s.lineY(i, x)) <= T / 2 + 1);
+        const x0 = Math.round(v.x + sp * 0.3), xFar = Math.round(v.x + sp * 1.8), ya = Math.round(tip - sp * 1.6), yz = Math.round(tip + sp * 1.6), seen = new Set(), q = [];
+        // (empezando del lado de la cabeza, junto a la punta: más allá de la punta puede estar la letra de la canción)
+        const sa = up ? Math.round(tip - sp * 0.3) : ya, sz = up ? yz : Math.round(tip + sp * 0.3);
+        for (let x = x0; x <= Math.round(v.x + sp * 0.8); x++) for (let y = sa; y <= sz; y++) if (B[y * w + x] && !onL(y, x)) q.push([x, y]); // (la ligadura puede nacer algo separada de la plica) // (la ligadura puede nacer algo separada de la plica)
+        let far = false;
+        while (q.length && !far && seen.size < 6000) {
+          const [a, c] = q.pop(), k = c * w + a;
+          if (seen.has(k) || a < x0 || c < ya || c > yz || a >= w || !B[k]) continue;
+          seen.add(k); if (a >= xFar) far = true;
+          if (onL(c, a)) q.push([a, c + 1], [a, c - 1]); else q.push([a + 1, c], [a - 1, c], [a, c + 1], [a, c - 1]); // (por una línea del pentagrama solo se cruza, no se avanza)
+        }
+        if (far) best = 0;
       }
       return Math.min(best, 4);
     }
