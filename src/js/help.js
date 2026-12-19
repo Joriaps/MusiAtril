@@ -42,6 +42,10 @@ export function helpTab(body, toLibrary) {
     'Para repasar un trozo, elige el compás en «Empezar en el compás». «Paso a paso» toca un solo compás y se para en el siguiente; «Repetir el compás» lo toca una y otra vez.',
     'Respeta las repeticiones (también D.C., D.S., Fine y Coda), los tresillos y la expresión de la partitura: matices (p, f…), calderones y «rit.». Si quieres ensayar siempre igual, desactiva el botón «Expresión».',
     'Funciona muy bien con partituras hechas con un programa de música (MuseScore, Finale, Sibelius…). Las escaneadas también se pueden escuchar, pero pueden tener notas equivocadas: lo avisa encima de la velocidad. Tarda un poco más (unos segundos por página).');
+  if (__WEB__) sec('Afinador',
+    'Con la partitura abierta, toca en el centro, pulsa «Más» y luego «Afinador». La primera vez el iPad pide permiso para usar el micrófono.',
+    'Canta o toca una nota: sale su nombre en grande y una bolita. Si la bolita está en el centro y se pone verde, estás afinado; si está a la derecha, vas alto (baja); a la izquierda, vas bajo (sube).',
+    '«Dar el La» hace sonar el La durante dos segundos. Con «−» y «+» puedes cambiar el La de referencia (normalmente 440 Hz).');
   sec('Ensayos',
     'En «Ensayos» puedes hacer una carpeta por cada coral o grupo y meter en ella sus obras. Una misma partitura puede estar en varios ensayos sin ocupar más espacio.',
     'Para meter una partitura, en «Partituras» pulsa «Más» en ella y luego «Añadir a un ensayo». O entra en el ensayo y pulsa «Añadir obras».',

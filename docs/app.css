@@ -180,6 +180,17 @@ button.more { flex: none; min-height: 50px; padding: 6px 18px; font-size: 18px; 
 .prow.corto button { padding: 6px 14px; min-width: 48px; }
 .prow.corto .ppos { min-width: 0; font-size: 18px; white-space: nowrap; }
 .pnota.corto { font-size: 14px; padding: 4px 8px; margin: 2px 0; }
+.tuner { padding: 6px 18px 10px; }
+.ttitle { font-size: 20px; }
+.tbig { text-align: center; padding: 2px 0 6px; }
+.tname { font-size: 64px; font-weight: bold; line-height: 1.05; color: #1c2b3a; }
+.tmeter { position: relative; height: 22px; margin: 6px auto; max-width: 520px; border-radius: 11px; background: #e6dcc6; }
+.tmid { position: absolute; left: 50%; top: -4px; bottom: -4px; width: 3px; margin-left: -1px; background: #1c2b3a; }
+.tdot { position: absolute; top: 2px; width: 18px; height: 18px; margin-left: -9px; border-radius: 9px; background: #b36a00; -webkit-transition: left .12s; transition: left .12s; }
+.tuner.ok .tdot { background: #2e8b3a; }
+.tuner.ok .tname { color: #2e8b3a; }
+.tsay { font-size: 20px; min-height: 26px; }
+.thz { color: #5c5240; }
 @media (max-width: 600px) { .player { padding: 6px 8px; } }
 /* «Reducir tamaño»: franjas antes / después */
 .bwbox { background: #fff; border: 1px solid #c9bfa8; border-radius: 6px; overflow: hidden; margin: 2px 0 10px; min-height: 60px; }

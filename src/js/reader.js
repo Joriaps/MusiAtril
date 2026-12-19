@@ -8,6 +8,7 @@ import * as db from './db.js';
 import { loadNotes, redraw, NoteLayer, COLORS, MARKS, PEN, MARK, TEXT, ERASE, penTouch } from './notes.js';
 import { adjustPanel } from './adjust.js';
 import { playerPanel } from './player.js';
+import { tunerPanel } from './tuner.js';
 import { toast, oops, modalOpen, elegir, acciones } from './ui.js';
 
 // o: {list: [idDoc], index, concert, group, title, page, onExit}
@@ -60,6 +61,7 @@ export function openReader(root, o) {
   function moreMenu() {
     acciones('Más opciones', [
       { text: '♪ Escuchar la partitura (voces, velocidad)', fn: openPlayer },
+      __WEB__ ? { text: 'Afinador (escucha qué nota cantas o tocas)', fn: openTuner } : null,
       { text: 'Mejorar la imagen (brillo, recortar, girar)', fn: openAdjust },
       { text: 'Cambiar la vista (página entera, al ancho, dos páginas)', fn: pickFit },
       { text: lib.prefs.night ? 'Quitar el modo noche' : 'Modo noche (fondo negro)', fn: night },
@@ -728,6 +730,19 @@ export function openReader(root, o) {
     });
     // Mientras se escucha, la barra de arriba solo estorba (tapa el principio de la página que se sigue): fuera. Al
     // cerrar el reproductor vuelve.
+    clearTimeout(barTimer);
+    bar.classList.add('hidden');
+  }
+  // --- afinador: escucha el micrófono. Como el reproductor, la página se ve encima del panel.
+  function openTuner() {
+    if (panel) closePanel();
+    if (annot) toggleAnnot();
+    if (half) { half = false; dropHalf(); label(); }
+    view.classList.add('haspanel');
+    panel = tunerPanel(view, {
+      resized: (hgt) => { if (Math.abs(hgt - lift) > 2) { lift = hgt; offset = Math.min(offset, overflow()); scroll(); } },
+      close: closePanel,
+    });
     clearTimeout(barTimer);
     bar.classList.add('hidden');
   }

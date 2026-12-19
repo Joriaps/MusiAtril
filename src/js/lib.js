@@ -4,7 +4,7 @@ import * as pagecache from './pagecache.js';
 
 export const lib = { docs: {}, folders: {}, concerts: {}, groups: {}, prefs: {} };
 // hints: veces que el lector ha enseñado dónde tocar (se deja de enseñar a la tercera).
-const PREFS = { sort: 'name', fit: 'page', night: 0, maxMB: 300, pen: null, hand: 'finger', radius: 0, backup: 0, hints: 0, half: 0, metro: 0 };
+const PREFS = { sort: 'name', fit: 'page', night: 0, maxMB: 300, pen: null, hand: 'finger', radius: 0, backup: 0, hints: 0, half: 0, metro: 0, la: 440 };
 
 export function load() {
   return db.tx(['docs', 'folders', 'concerts', 'groups', 'meta'], 'readonly', (s, set) => {
