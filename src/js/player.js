@@ -283,6 +283,7 @@ export function playerPanel(view, o) {
         h('button', { 'aria-label': 'Más deprisa', click: () => setVel(vel + 0.05) }, '+'),
         h('small', { text: Math.round(vel * 100) + ' % · ' + tempoTxt }),
         vel !== 1 ? h('button', { class: 'flat', click: () => setVel(1) }, 'Tempo original') : null,
+        h('button', { class: lib.prefs.metro ? 'on' : '', click: () => { pref('metro', lib.prefs.metro ? 0 : 1).catch(oops); again(); } }, 'Metrónomo'),
         h('button', { 'aria-label': 'Cambiar el sonido', click: () => { pref('sonido', SONIDOS[(sonI + 1) % SONIDOS.length][0]).catch(oops); again(); } }, 'Sonido: ' + SONIDOS[sonI][1])),
       h('div', { class: 'prow' },
         h('span', { text: 'Empezar en el compás' }),
@@ -336,6 +337,7 @@ export function playerPanel(view, o) {
   }
   const seg = (q) => q * 60 / (score.bpm * vel);
   function sound(at, dur, midi, vol, acomp) {
+    if (midi === -2) { tic(at, vol); return; }
     if (midi < 0) { clap(at, vol); return; }
     const kind = lib.prefs.sonido || 'piano', os = ac.createOscillator(), g = ac.createGain(), f0 = 440 * Math.pow(2, (midi - 69) / 12);
     os.frequency.value = f0;
@@ -371,6 +373,35 @@ export function playerPanel(view, o) {
     os.start(at); os.stop(end + 0.5);
     nodes.push({ n: os, end: end + 0.5 });
   }
+  // Metrónomo: un «toc» muy corto y bajito, algo más agudo en el primer tiempo del compás.
+  function tic(at, vol) {
+    const os = ac.createOscillator(), g = ac.createGain();
+    os.type = 'sine'; os.frequency.value = vol >= 1 ? 1050 : 840;
+    g.gain.setValueAtTime(0, at); g.gain.linearRampToValueAtTime(0.06 * vol, at + 0.003); g.gain.exponentialRampToValueAtTime(0.0005, at + 0.045);
+    os.connect(g); g.connect(master);
+    os.start(at); os.stop(at + 0.06);
+    nodes.push({ n: os, end: at + 0.06 });
+  }
+  // Tiempos del metrónomo entre a y b (tiempo escrito): [t, primero del compás]. El tiempo es la negra (la blanca en
+  // 2/2, la negra con puntillo en 6/8, 9/8 y 12/8); la anacrusa cuenta hacia atrás desde el primer compás.
+  function beats(a, b) {
+    const B = score.barras, c = score.compas, tri = c[1] === 8 && c[0] % 3 === 0 && c[0] > 3, out = [];
+    let unit = tri ? 1.5 : 4 / c[1];
+    // Si cada tiempo dura más de 1,3 s (obra lenta o 2/2), se marcan las partes: más fácil de seguir.
+    if (seg(unit) > 1.3) unit /= tri ? 3 : 2;
+    for (let i = 0; i + 1 < B.length; i++) {
+      const s = B[i], e = B[i + 1];
+      if (e <= a + 0.001) continue;
+      if (s >= b - 0.001) break;
+      const pick = i === 0 && score.ana && e - s < score.porCompas - 0.01;
+      for (let k = 0; k < 64; k++) {
+        const t = pick ? e - (k + 1) * unit : s + k * unit;
+        if (pick ? t < s - 0.001 : t > e - 0.001) break;
+        if (t >= a - 0.001 && t < b - 0.001) out.push([t, !pick && k === 0]);
+      }
+    }
+    return out;
+  }
   function clap(at, vol) {
     const len = Math.floor(ac.sampleRate * 0.12), b = ac.createBuffer(1, len, ac.sampleRate), d = b.getChannelData(0);
     for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 4);
@@ -396,6 +427,7 @@ export function playerPanel(view, o) {
       if (!est[i].oir || !est[i].vol) return;
       tramos.forEach((r) => v.notas.forEach((n) => { if (n[0] >= r[0] - 0.001 && n[0] < r[1] - 0.001) { const w = r.w.pos(n[0]); queue.push([r.off + w - r.w0, r.w.pos(Math.min(n[0] + n[1], r[1])) - w, n[2], est[i].vol * (expr ? matiz(v, n[0]) : 1), v.acomp, n[0]]); } }));
     });
+    if (lib.prefs.metro) tramos.forEach((r) => beats(r[0], r[1]).forEach((b) => { const w = r.w.pos(b[0]); queue.push([r.off + w - r.w0, 0.05, -2, b[1] ? 1 : 0.7, false, b[0]]); }));
     queue.sort((p, q) => p[0] - q[0]);
     qi = 0; t0 = cont ? cont.t : ac.currentTime + 0.15; playing = true; abierto = false; lastW = cont ? lastW : 0;
     const total = off, pages = pageMap();

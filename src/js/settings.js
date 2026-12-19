@@ -63,6 +63,9 @@ export function settingsTab(body, root, home) {
   const pen = { finger: 'Se escribe con el dedo o con cualquier lápiz.', cap: 'Lápiz de contacto enlazado: se ignora la palma.', stylus: 'Apple Pencil enlazado: solo escribe el lápiz.' };
   sec('Lápiz', h('p', { text: pen[lib.prefs.hand] || pen.finger }), btns(h('button', { click: () => pairPen(lib.prefs, (hand, r) => { lib.prefs.radius = r; pref('hand', hand).then(home, oops); }) }, 'Enlazar un lápiz')));
 
+  const halfBtn = (v, text) => h('button', { class: (lib.prefs.half ? 1 : 0) === v ? 'on' : '', click: () => pref('half', v).then(home, oops) }, text);
+  sec('Pasar página', h('p', { text: lib.prefs.half ? 'Media página: al pasar, primero cambia la mitad de arriba por el principio de la siguiente; así ves a la vez lo que tocas y lo que viene. Al pasar otra vez, sale la siguiente entera.' : 'Página entera: al pasar, cambia toda la página de golpe.' }), btns(halfBtn(0, 'Página entera'), halfBtn(1, 'Media página')));
+
   sec('Atril', offlineCard(), h('p', { class: 'sub', text: 'Versión ' + __VERSION__ + (navigator.standalone ? '' : ' · abierta en el navegador: usa siempre el icono') }));
   box.appendChild(btns(toggle));
   box.appendChild(more);

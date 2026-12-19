@@ -24,6 +24,7 @@ export function helpTab(body, toLibrary) {
     'Toca una partitura para abrirla.',
     'Toca en la parte derecha de la página para pasar a la siguiente, y en la parte izquierda para volver a la anterior.',
     'Toca en el centro para ver los botones de arriba. Se esconden solos al cabo de unos segundos. Con un pedal también se pasa página.',
+    'Con «Media página» (en «Opciones» o en «Más» de la partitura), al pasar cambia primero solo la mitad de arriba: así ves el final de lo que tocas y el principio de lo que viene. Al pasar otra vez sale la página siguiente entera.',
     'Con los botones a la vista, abajo sale una barra: desliza el dedo por ella y verás qué página es; al soltar, va a esa página.',
     __WEB__ ? 'Las partituras escaneadas muy grandes tardan un poco en cada página la primera vez. Mientras lees, Atril va preparando las siguientes y las guarda: las páginas ya vistas o preparadas salen al momento.' : null,
     'Para ampliar, separa dos dedos sobre la partitura. Con la página ampliada, arrastra un dedo para moverte por ella. Al pasar página vuelve a su tamaño.');
@@ -37,6 +38,7 @@ export function helpTab(body, toLibrary) {
     'Con la partitura abierta, toca en el centro, pulsa «Más» y luego «Escuchar la partitura». La primera vez Atril lee las notas del PDF; tarda unos segundos.',
     'Pulsa «Tocar». Para oír solo tu voz, pulsa «Solo» junto a su nombre; para quitar o poner una voz, pulsa su nombre. «Todas» las vuelve a poner.',
     'Con «−» y «+» de «Velocidad» va más despacio o más deprisa. Empieza con la velocidad que marca la partitura.',
+    '«Metrónomo» añade un toque muy suave en cada tiempo del compás. Si quitas todas las voces, suena solo el metrónomo.',
     'Para repasar un trozo, elige el compás en «Empezar en el compás». «Paso a paso» toca un solo compás y se para en el siguiente; «Repetir el compás» lo toca una y otra vez.',
     'Respeta las repeticiones (también D.C., D.S., Fine y Coda), los tresillos y la expresión de la partitura: matices (p, f…), calderones y «rit.». Si quieres ensayar siempre igual, desactiva el botón «Expresión».',
     'Funciona muy bien con partituras hechas con un programa de música (MuseScore, Finale, Sibelius…). Las escaneadas también se pueden escuchar, pero pueden tener notas equivocadas: lo avisa encima de la velocidad. Tarda un poco más (unos segundos por página).');

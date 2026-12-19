@@ -106,6 +106,9 @@ button.more { flex: none; min-height: 50px; padding: 6px 18px; font-size: 18px; 
 .spread { position: absolute; left: 0; right: 0; display: flex; align-items: center; justify-content: center; -webkit-transform-origin: 0 0; transform-origin: 0 0; }
 .page { position: relative; flex: none; background: #fff; overflow: hidden; }
 .page canvas { display: block; }
+.halftop { position: absolute; top: 0; left: 0; right: 0; overflow: hidden; background: #2b2b2b; border-bottom: 3px solid #9a8f7a; box-shadow: 0 3px 8px rgba(0, 0, 0, 0.35); }
+.halfin { position: absolute; top: 0; left: 0; right: 0; overflow: hidden; }
+.night .halftop { background: #000; border-bottom-color: #555; }
 .page .over { position: absolute; top: 0; left: 0; }
 /* Reproductor: por dónde va (línea y notas que suenan) y el compás de inicio. */
 .pmark { position: absolute; top: 0; left: 0; right: 0; bottom: 0; pointer-events: none; }

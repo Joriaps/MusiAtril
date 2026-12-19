@@ -18,6 +18,8 @@ export function openReader(root, o) {
   let shown = null, cache = {}, building = {}, offset = 0, annot = false, panel = null, layers = [], crop = false, wantEnd = false, navTimer = 0;
   // Zoom con dos dedos: escala y desplazamiento de la página mostrada. Se vuelve a 1 al cambiar de página.
   let zoom = 1, panX = 0, panY = 0, pinch = null, barTimer = 0, dir = 1;
+  // Media página: half = se ve arriba el principio de la página siguiente y abajo el final de la actual.
+  let half = false, top2 = null;
   let tool = Object.assign({ t: 'pen', pen: 0, mark: 0, pw: 1, mw: 1, tw: 1, ew: 1 }, lib.prefs.pen || {});
 
   const stage = h('div', { class: 'stage' }), msg = h('div', { class: 'msg' }), info = h('span', { class: 'grow' });
@@ -61,6 +63,7 @@ export function openReader(root, o) {
       { text: 'Mejorar la imagen (brillo, recortar, girar)', fn: openAdjust },
       { text: 'Cambiar la vista (página entera, al ancho, dos páginas)', fn: pickFit },
       { text: lib.prefs.night ? 'Quitar el modo noche' : 'Modo noche (fondo negro)', fn: night },
+      { text: lib.prefs.half ? 'Pasar la página entera' : 'Pasar media página (primero la mitad de arriba)', fn: halfPref },
     ]);
   }
 
@@ -87,7 +90,7 @@ export function openReader(root, o) {
   }
   function label() {
     const d = doc(), t = d ? d.name : '', last = Math.min(page + step() - 1, pdf ? pdf.pages : page);
-    const n = pdf ? (last > page ? page + '–' + last : page) + '/' + pdf.pages : '';
+    const n = pdf ? (half ? page + '–' + (page + 1) : last > page ? page + '–' + last : page) + '/' + pdf.pages : '';
     const g = scope && lib.groups[scope];
     info.textContent = (g ? g.name + ' · ' : '') + (many ? (index + 1) + ' de ' + o.list.length + ' · ' : '') + t + (n ? ' · ' + n : '');
     count.textContent = n;
@@ -99,18 +102,23 @@ export function openReader(root, o) {
     view.className = 'viewer' + (lib.prefs.night ? ' night' : '');
     buildBar();
   }
+  function halfPref() {
+    pref('half', lib.prefs.half ? 0 : 1).catch(oops);
+    if (!lib.prefs.half && half) { half = false; dropHalf(); label(); }
+    toast(lib.prefs.half ? 'Al pasar página, primero cambia la mitad de arriba.' : 'Al pasar página, cambia la página entera.');
+  }
   function pickFit() {
     elegir('Vista', [{ v: 'page', text: 'Página entera' }, { v: 'width', text: 'Ajustar al ancho (avanza por pantallas)' }, { v: 'two', text: 'Dos páginas en horizontal' }]).then((v) => {
       if (!v || dead) return;
       pref('fit', v).catch(oops);
-      offset = 0; show(true);
+      half = false; offset = 0; show(true);
     });
   }
   function pickPage() {
     if (!pdf) return;
     const l = [];
     for (let i = 1; i <= pdf.pages; i++) l.push({ v: i, text: 'Página ' + i });
-    elegir('Ir a la página', l).then((v) => { if (v && !dead) { page = v; offset = 0; show(); } });
+    elegir('Ir a la página', l).then((v) => { if (v && !dead) { half = false; page = v; offset = 0; show(); } });
   }
   function pickWork() {
     elegir(o.concert ? 'Obras del concierto' : 'Obras del ensayo', o.list.map((id, i) => ({ v: i, text: (i + 1) + '. ' + (lib.docs[id] ? lib.docs[id].name : '—') }))).then((v) => { if (v !== undefined && v !== index) goWork(v, 1); });
@@ -208,6 +216,7 @@ export function openReader(root, o) {
     // En el iPad antiguo (versión local) solo una más, por memoria; en la web, tres.
     const k = step(), l = dir < 0 ? [page - k] : [page + k];
     if (__WEB__) { if (dir < 0) l.push(page + k, page - 2 * k); else l.push(page + 2 * k, page - k); }
+    if (half && l.indexOf(page + k) < 0) l.unshift(page + k);
     return l.filter((n) => n >= 1 && n <= pdf.pages);
   }
   function dropCache() { Object.keys(cache).forEach((key) => dropSpread(cache[key])); cache = {}; building = {}; }
@@ -290,6 +299,8 @@ export function openReader(root, o) {
   }
   function place(sp) {
     const old = shown;
+    dropHalf();
+    if (half && !halfOk()) half = false;
     shown = sp;
     stage.appendChild(sp.el);
     if (old && old !== sp) keep(old);
@@ -304,6 +315,126 @@ export function openReader(root, o) {
     drawMarks();
     refreshUndo();
     if (panel) panel.refresh();
+    if (half) attachHalf();
+    label();
+  }
+  // --- media página. Solo con una página a la vista y entera, sin anotar ni paneles abiertos.
+  function halfOk() { return !!lib.prefs.half && !!pdf && lib.prefs.fit !== 'width' && step() === 1 && !crop && !annot && !panel; }
+  // Encima de la página actual, la parte de arriba de la siguiente. Se corta entre dos sistemas de la actual (lo de
+  // debajo sigue entero) y la siguiente se enseña hasta su último sistema completo antes del corte.
+  function attachHalf() {
+    dropHalf();
+    if (!half || !shown || !pdf) return;
+    const t = token, n = page + 1, cur = shown;
+    prepare(n).then((sp) => {
+      if (!sp || t !== token || !half || dead || shown !== cur || top2) return;
+      const wrap = h('div', { class: 'halftop' }), inner = h('div', { class: 'halfin' });
+      wrap.appendChild(inner);
+      stage.appendChild(wrap);
+      inner.appendChild(sp.el);
+      const sz0 = size(), hh = sp.slots[0] ? sp.slots[0].geo.cssH : 0, f = hh > sz0[1] ? sz0[1] / hh : 1;
+      sp.el.style.top = Math.max(0, Math.floor((sz0[1] - hh * f) / 2)) + 'px';
+      sp.el.style.webkitTransform = sp.el.style.transform = f < 1 ? 'translate3d(' + Math.round(sz0[0] * (1 - f) / 2) + 'px,0,0) scale(' + f + ')' : 'translate3d(0,0,0)';
+      const c = splitAt(cur, sp);
+      wrap.style.height = c.y + 'px';
+      inner.style.height = c.yb + 'px';
+      top2 = { wrap, sp };
+    }).catch(() => null);
+  }
+  function dropHalf() {
+    if (!top2) return;
+    const t = top2;
+    top2 = null;
+    if (t.sp.el.parentNode) t.sp.el.parentNode.removeChild(t.sp.el);
+    if (t.wrap.parentNode) t.wrap.parentNode.removeChild(t.wrap);
+  }
+  // Corte {y, yb} en px del escenario: y en la página actual, yb (≤ y) en la siguiente.
+  function splitAt(a, b) {
+    const sr = stage.getBoundingClientRect(), ca = a.slots[0] && a.slots[0].canvas, cb = b.slots[0] && b.slots[0].canvas;
+    const ra = ca && ca.getBoundingClientRect(), mid0 = Math.round(sr.height / 2);
+    if (!ra || !ra.height) return { y: mid0, yb: mid0 };
+    let pa = null, pb = null;
+    try { pa = profile(ca); pb = profile(cb); } catch (e) { return { y: mid0, yb: mid0 }; }
+    const top = ra.top - sr.top, mid = top + ra.height / 2;
+    const A = breaks(ca, pa, sr, 0.25, 0.8), B = breaks(cb, pb, sr, 0.06, 0.94);
+    if (A.length) {
+      let best = null;
+      A.forEach((y) => {
+        const yb = B.filter((v) => v <= y + 2).pop();
+        const c = Math.abs(y - mid) / ra.height + (yb === undefined ? 0.4 : (y - yb) / ra.height * 0.7);
+        if (!best || c < best.c) best = { y, yb: yb === undefined ? y : yb, c };
+      });
+      return { y: Math.round(best.y), yb: Math.round(best.yb) };
+    }
+    // Sin sistemas reconocibles: la franja más limpia a la vez en las dos páginas, cerca de la mitad.
+    const H = Math.max(1, Math.round(sr.height)), ink = [[ca, pa], [cb, pb]].map((q) => toStage(q[0], q[1], sr, H));
+    const lo = Math.round(top + ra.height * 0.3), hi = Math.round(top + ra.height * 0.7), band = Math.max(3, Math.round(ra.height * 0.012));
+    let y = Math.round(mid), bc = Infinity;
+    for (let k = Math.max(band, lo); k <= Math.min(H - band - 1, hi); k++) {
+      let c = Math.abs(k - mid) / (hi - lo + 1) * 0.5;
+      for (let j = k - band; j <= k + band; j++) c += ink[0][j] + ink[1][j];
+      if (c < bc) { bc = c; y = k; }
+    }
+    return { y, yb: y };
+  }
+  // Tinta de cada fila de píxeles (0–1), mirando una copia estrecha: las líneas del pentagrama son horizontales y no se
+  // pierden. dark: página invertida (fondo oscuro).
+  function profile(c) {
+    const W = c.width, H = c.height, w = 96, t = document.createElement('canvas');
+    if (!W || !H) return { row: new Float32Array(0), dark: false };
+    t.width = w; t.height = H;
+    const x = t.getContext('2d');
+    x.drawImage(c, 0, 0, w, H);
+    const d = x.getImageData(0, 0, w, H).data, row = new Float32Array(H);
+    freeCanvas(t);
+    let sum = 0;
+    for (let i = 0; i < d.length; i += 4) sum += d[i] + d[i + 1] + d[i + 2];
+    const dark = sum / (d.length / 4) < 384;
+    for (let y = 0; y < H; y++) {
+      let k = 0;
+      for (let i = y * w * 4, e = i + w * 4; i < e; i += 4) { const v = d[i] + d[i + 1] + d[i + 2]; if (dark ? v > 150 : v < 615) k++; }
+      row[y] = k / w;
+    }
+    return { row, dark };
+  }
+  function toStage(c, p, sr, H) {
+    const r = c.getBoundingClientRect(), out = new Float32Array(H), n = p.row.length;
+    for (let Y = 0; Y < H && r.height; Y++) { const cy = Math.floor((Y + sr.top - r.top) / r.height * n); if (cy >= 0 && cy < n) out[Y] = p.row[cy]; }
+    return out;
+  }
+  // Huecos entre sistemas (px del escenario) entre las fracciones lo y hi del alto: franjas en blanco que no cruza
+  // ninguna línea por la izquierda. Entre dos pentagramas del mismo sistema siempre hay una (la llave o la barra de inicio).
+  function breaks(c, p, sr, lo, hi) {
+    const r = c.getBoundingClientRect(), H = p.row.length, W = c.width, out = [];
+    if (!H || !r.height) return out;
+    const ctx = c.getContext('2d'), minRun = Math.max(4, Math.round(H * 0.006)), cw = Math.max(1, Math.round(W * 0.35));
+    let y = Math.floor(H * lo);
+    while (y < H * hi) {
+      if (p.row[y] > 0.035) { y++; continue; }
+      let e = y;
+      while (e + 1 < H && p.row[e + 1] <= 0.035) e++;
+      if (e - y + 1 >= minRun && !crossed(ctx, p.dark, cw, y, e)) out.push(r.top - sr.top + ((y + e + 1) / 2) / H * r.height);
+      y = e + 1;
+    }
+    return out;
+  }
+  // ¿Hay una línea oscura que baje sin cortarse de la fila y0 a la y1 (en el 35 % izquierdo)? Admite algo de inclinación.
+  function crossed(ctx, dark, cw, y0, y1) {
+    const d = ctx.getImageData(0, y0, cw, y1 - y0 + 1).data;
+    let reach = null;
+    for (let k = 0; k <= y1 - y0; k++) {
+      const nx = new Uint8Array(cw);
+      let any = false;
+      for (let i = 0; i < cw; i++) {
+        const j = (k * cw + i) * 4, v = d[j] + d[j + 1] + d[j + 2];
+        if (!(dark ? v > 384 : v < 384)) continue;
+        if (reach && !(reach[i] || (i && reach[i - 1]) || (i + 1 < cw && reach[i + 1]))) continue;
+        nx[i] = 1; any = true;
+      }
+      if (!any) return false;
+      reach = nx;
+    }
+    return true;
   }
   // La página que se deja no se tira si es de las de alrededor: volver a ella es inmediato.
   function keep(old) {
@@ -341,7 +472,7 @@ export function openReader(root, o) {
   // Al deslizar, la página grande también se ve si ya está dibujada (en memoria o guardada); si no, solo la miniatura.
   function peek(n) {
     if (!drag || drag.n !== n || n === page || !pdf) return;
-    const go = () => { if (drag && drag.n === n && n !== page) { page = n; offset = 0; show(); } };
+    const go = () => { if (drag && drag.n === n && n !== page) { half = false; page = n; offset = 0; show(); } };
     if (cache[specKey(n)]) { go(); return; }
     if (!pagecache.enabled || crop) return;
     const d = doc(), sz = size(), k = step();
@@ -410,7 +541,7 @@ export function openReader(root, o) {
     drag = null;
     clearTimeout(thumbT); clearTimeout(peekT);
     bubble.classList.add('hidden');
-    if (!cancel && n && n !== page) { page = n; offset = 0; show(); } else { setKnob(page); ahead(); }
+    if (!cancel && n && n !== page) { half = false; page = n; offset = 0; show(); } else { setKnob(page); ahead(); }
     hideBarLater(4000);
   }
   scrub.addEventListener('touchstart', (e) => { e.preventDefault(); e.stopPropagation(); if (!drag) { const t = e.changedTouches[0]; startDrag(t.identifier, t.clientX); } }, { passive: false });
@@ -431,6 +562,13 @@ export function openReader(root, o) {
 
   function go(d) {
     if (busy || !pdf || crop) return;
+    // Media página: entre una página y la siguiente se pasa primero la mitad de arriba.
+    if (halfOk() && zoom <= 1.02) {
+      if (d > 0 && !half && page < pdf.pages) { hideBar(); dir = 1; half = true; label(); ahead(); attachHalf(); return; }
+      if (d < 0 && half) { half = false; dropHalf(); label(); return; }
+      if (d < 0 && !half && page > 1) { hideBar(); dir = -1; half = true; page -= 1; offset = 0; show(); return; }
+    }
+    half = false;
     const room = overflow(), hh = size()[1] * 0.88;
     if (d > 0 && offset < room - 2) { offset = Math.min(room, offset + hh); scroll(); return; }
     if (d < 0 && offset > 2) { offset = Math.max(0, offset - hh); scroll(); return; }
@@ -457,7 +595,7 @@ export function openReader(root, o) {
   }
 
   function load(at) {
-    busy = true; token++;
+    busy = true; token++; half = false; dropHalf();
     dropCache(); dropThumbs(); endDrag(true); clearTimeout(fillT); layers = [];
     const old = pdf, mine = docId;
     pdf = null;
@@ -561,6 +699,7 @@ export function openReader(root, o) {
     if (panel) { closePanel(); return; }
     if (!shown) return;
     if (annot) toggleAnnot();
+    if (half) { half = false; dropHalf(); label(); }
     view.classList.add('haspanel');
     panel = adjustPanel(view, {
       doc, page: () => page, slot: () => (shown ? shown.slots[0] : null), night: () => lib.prefs.night,
@@ -576,11 +715,12 @@ export function openReader(root, o) {
     if (panel) closePanel();
     if (!pdf) return;
     if (annot) toggleAnnot();
+    if (half) { half = false; dropHalf(); label(); }
     view.classList.add('haspanel');
     panel = playerPanel(view, {
       pdf: () => pdf, doc,
       // Pasar página mientras suena: solo si la página que toca no está ya a la vista.
-      goPage: (n) => { if (dead || !pdf || n < 1 || n > pdf.pages || (n >= page && n < page + step())) return; page = n; offset = 0; show(); },
+      goPage: (n) => { if (half) { half = false; dropHalf(); label(); } if (dead || !pdf || n < 1 || n > pdf.pages || (n >= page && n < page + step())) return; page = n; offset = 0; show(); },
       marks: (m) => { marks = m; drawMarks(); },
       pick: (fn) => { pickFn = fn; view.classList.toggle('picking', !!fn); },
       resized: (hgt) => { if (Math.abs(hgt - lift) > 2) { lift = hgt; offset = Math.min(offset, overflow()); scroll(); } },
@@ -682,7 +822,7 @@ export function openReader(root, o) {
     if (g && g.id !== 'm' && !find(e.touches, g.id)) abort();
     const t = e.changedTouches[0], pen = penTouch(t, lib.prefs);
     // Dos dedos: zoom. Con un lápiz enlazado, el lápiz que llega con la mano apoyada sigue escribiendo.
-    if (e.touches.length >= 2 && !crop && shown && !(annot && pen && lib.prefs.hand !== 'finger')) { startPinch(e.touches); return; }
+    if (e.touches.length >= 2 && !crop && shown && !half && !(annot && pen && lib.prefs.hand !== 'finger')) { startPinch(e.touches); return; }
     if (g) {
       // Con Apple Pencil, la mano apoyada antes no impide escribir.
       if (annot && pen && !g.layer && lib.prefs.hand !== 'finger') { down(t, t.identifier, true); return; }
