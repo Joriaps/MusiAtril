@@ -1,6 +1,6 @@
 // Convierte lo que ve el lector óptico en la estructura de página del lector digital (music.js),
 // con los pentagramas «enderezados»: cada símbolo se mide respecto a las líneas de su pentagrama en su columna.
-import { binarize, staffMetrics, findStaves, removeStaffLines, findVerticals, joinPieces, orphanStems, findHeads, attachStems, countBeams, components, staffHeader2, keyByPattern, findSmall, groupSystems, groupSystems2, findAccidentals, findArcs, findTies, readTimeBottom, clefTemplate, findClefChanges } from './omr.js';
+import { inkOf, removeStaffLines, findVerticals, joinPieces, orphanStems, findHeads, attachStems, countBeams, components, staffHeader2, keyByPattern, findSmall, groupSystems, groupSystems2, findAccidentals, findArcs, findTies, readTimeBottom, clefTemplate, findClefChanges } from './omr.js';
 
 const KEYPOS = { G: { s: [0, 3, -1, 2, 5, 1, 4], f: [4, 1, 5, 2, 6, 3, 7] }, F: { s: [2, 5, 1, 4, 7, 3, 6], f: [6, 3, 7, 4, 8, 5, 9] }, C: { s: [1, 4, 0, 3, 6, 2, 5], f: [5, 2, 6, 3, 7, 4, 8] } };
 const CLEFC = { G: 0x26, F: 0x3F, C: 0x42, G8: 0x56 };
@@ -9,7 +9,7 @@ const CLEFC = { G: 0x26, F: 0x3F, C: 0x42, G8: 0x56 };
 // buildPage: aplica armadura, blancas corregidas y tamaño de sistema, y da la página para music.js.
 // (keep: guarda también la imagen limpia y las cabezas de antes de quitar las cabeceras, para «Dar los tonos»)
 export function analysePage(img, keep) {
-  const bin = binarize(img), met = staffMetrics(bin), st0 = findStaves(bin, met);
+  const ink = inkOf(img), bin = ink.bin, met = ink.met, st0 = ink.st;
   // Pentagramas de tamaño raro (p. ej. el de «tesituras» de algunas ediciones) fuera.
   const med = st0.map((s) => s.sp).sort((a, b) => a - b)[Math.floor(st0.length / 2)] || 0;
   // Y el título en letras grandes tomado por pentagrama: mucho más estrecho que los demás, con menos de la mitad de

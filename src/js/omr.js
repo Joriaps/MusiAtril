@@ -2,6 +2,19 @@
 // Paso 1: blanco y negro, grosor de línea y distancia entre líneas, y pentagramas (también torcidos o curvados).
 
 // Umbral de Otsu: separa tinta y papel.
+// Realce: cada punto se separa de la media de lo que lo rodea. Una línea fina y floja se oscurece (con un solo umbral para
+// toda la página se borraba) y los bordes de un escaneo borroso se afinan (engordaban hasta tocarse).
+export function sharpen(im, k, r) {
+  const { w, h, g } = im, out = new Uint8Array(w * h), col = new Int32Array(w), n = 2 * r + 1, at = (y) => Math.max(0, Math.min(h - 1, y)) * w;
+  for (let d = -r; d <= r; d++) { const o = at(d); for (let x = 0; x < w; x++) col[x] += g[o + x]; }
+  for (let y = 0; y < h; y++) {
+    let s = 0; for (let d = -r; d <= r; d++) s += col[Math.max(0, d)];
+    const o = y * w;
+    for (let x = 0; x < w; x++) { const v = g[o + x], q = v + k * (v - s / (n * n)); out[o + x] = q < 0 ? 0 : q > 255 ? 255 : q; s += col[Math.min(w - 1, x + r + 1)] - col[Math.max(0, x - r)]; }
+    const a = at(y + r + 1), z = at(y - r); for (let x = 0; x < w; x++) col[x] += g[a + x] - g[z + x];
+  }
+  return { w, h, g: out };
+}
 export function binarize(img) {
   const hist = new Array(256).fill(0);
   for (let i = 0; i < img.g.length; i += 3) hist[img.g[i]]++;
@@ -109,6 +122,46 @@ export function findStaves(bin, met) {
     for (let x = xb; x < w; x++) { if (covered(x)) { xb = x; miss = 0; } else if (++miss > S) break; }
     return { sp, x0: xa, x1: xb, lineY, frags: fr.length };
   }).sort((a, b) => a.lineY(0, a.x0) - b.lineY(0, b.x0));
+}
+
+// Cuánta línea se ve en los pentagramas encontrados (de 0 a 1): por debajo de 0,95 la fotocopia es floja y se rompen.
+function lineSeen(bin, st) {
+  const { w, h, b } = bin; let on = 0, n = 0;
+  st.forEach((s) => { for (let x = Math.round(s.x0); x < s.x1; x += 5) for (let l = 0; l < 5; l++) { const y = Math.round(s.lineY(l, x)); n++; for (let d = -3; d <= 3; d++) if (y + d >= 0 && y + d < h && b[(y + d) * w + x]) { on++; break; } } });
+  return n ? on / n : 0;
+}
+// Un pentagrama con las líneas a trozos puede salir dos veces, una casi encima de la otra: se queda la más larga.
+const single = (st) => st.filter((s, i) => !st.some((o, j) => { if (j === i || Math.min(s.x1, o.x1) - Math.max(s.x0, o.x0) < s.sp * 4) return false; const x = (Math.min(s.x1, o.x1) + Math.max(s.x0, o.x0)) / 2; return Math.abs(s.lineY(0, x) - o.lineY(0, x)) < s.sp * 4 && (o.frags > s.frags || (o.frags === s.frags && j < i)); }));
+// Blanco y negro mirando si se ven bien los pentagramas. En casi todas las páginas es binarize() tal cual. Si las líneas
+// salen rotas (fotocopia floja) se buscan dando por negro también lo gris, y se acepta solo si aparecen pentagramas que no
+// se veían; las notas se siguen leyendo en la imagen normal (en la otra engordan y las blancas se tapan). Si el escaneo está borroso y las líneas engordan hasta casi tocarse, se realza antes.
+export function inkOf(img) {
+  let bin = binarize(img), met = staffMetrics(bin);
+  const { w, h, g } = img, ok = (m) => m.space >= 8 && m.space < w / 25;
+  if (ok(met) && met.line / met.space > 0.3) {
+    let mid = 0, dark = 0; for (let i = 0; i < g.length; i += 7) { if (g[i] < 51) dark++; else if (g[i] < 205) mid++; }
+    if (mid > dark * 12) { bin = binarize(sharpen(img, 1, Math.max(2, Math.round(w / 360)))); met = staffMetrics(bin); }
+    return { bin, met, st: findStaves(bin, met) };
+  }
+  let st = findStaves(bin, met);
+  if (!ok(met)) return { bin, met, st };
+  const seen = lineSeen(bin, st); if (seen > 0.95) return { bin, met, st };
+  let best = null, len = 0; // (gana el umbral con el que más trozos de pentagrama se ven)
+  [25, 40, 55, 70].forEach((d) => {
+    const th = bin.th + d; if (th > 240) return;
+    const b = new Uint8Array(w * h); for (let i = 0; i < b.length; i++) b[i] = g[i] <= th ? 1 : 0;
+    const B = { w, h, b, th }, m = staffMetrics(B); if (Math.abs(m.space / met.space - 1) > 0.12 || m.line / m.space > 0.3) return;
+    const s = single(findStaves(B, m)); const n = s.reduce((a, q) => a + q.frags, 0); if (s.length > st.length && n > len && lineSeen(B, s) >= seen - 0.05) { best = { bin, met, st: s, gray: th }; len = n; }
+  });
+  return best || { bin, met, st };
+}
+// La página en blanco y negro para guardarla («Reducir tamaño»): si es floja, con sus líneas de pentagrama repasadas con lo
+// gris que había, para que no se pierdan para siempre.
+export function inkToKeep(img) {
+  const k = inkOf(img); if (!k.gray) return k.bin;
+  const { w, h } = img, b = k.bin.b.slice(), T = Math.max(1, k.met.line >> 1);
+  k.st.forEach((s) => { for (let x = Math.max(0, Math.round(s.x0)); x < s.x1; x++) for (let l = 0; l < 5; l++) { const y = Math.round(s.lineY(l, x)); for (let d = -T; d <= T; d++) { const o = (y + d) * w + x; if (y + d >= 0 && y + d < h && img.g[o] <= k.gray) b[o] = 1; } } });
+  return { w, h, b, th: k.bin.th };
 }
 
 // Paso 2: borrar las líneas del pentagrama (y las adicionales) donde solo hay línea: si en esa columna la tinta

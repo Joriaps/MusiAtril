@@ -2,7 +2,7 @@
 // faxes (CCITT grupo 4, sin pérdida), en el mismo sitio de la página. Cada imagen se amplía como la amplía el lector de
 // notas (pentagramas de unos 24 puntos entre líneas) y pasa a blanco y negro con su mismo umbral: así el lector ve lo
 // mismo que con el original y los bordes salen suaves aunque el escaneo sea de poca resolución. Sin DOM: se prueba en Node.
-import { binarize } from './omr.js';
+import { binarize, inkToKeep } from './omr.js';
 import { shrink } from './omrscore.js';
 
 // --- Códigos de longitud de tramo (UIT-T T.4): terminación 0–63 y relleno de 64 en 64.
@@ -164,7 +164,7 @@ export function reducePage(pg, OPS) {
       let im = null;
       try { im = pg.objs.get(s.images[k].id); } catch (e) { im = null; }
       if (!im || !im.data || !(im.kind >= 1 && im.kind <= 3)) return { skip: 'imagen que no se puede leer' };
-      const g = grayOf(im), bin = binarize(g.w * g.h > 250000 ? shrink(g) : g);
+      const g = grayOf(im), bin = g.w * g.h > 250000 ? inkToKeep(shrink(g)) : binarize(g);
       images.push({ w: bin.w, h: bin.h, data: g4(bin.b, bin.w, bin.h), m: s.images[k].m, px: bin.w * bin.h });
     }
     return { view: pg.view.slice(), rotate: pg.rotate || 0, images, big: images.some((i) => i.px > 250000) };

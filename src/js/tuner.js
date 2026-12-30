@@ -2,7 +2,7 @@
 import { h, clear } from './util.js';
 import { lib, pref } from './lib.js';
 import { oops } from './ui.js';
-import { pitch, nota } from './pitch.js';
+import { pitch, nota, steady } from './pitch.js';
 import { newContext, strike, damp } from './fork.js';
 
 // o: {resized(alto), close()}
@@ -104,11 +104,7 @@ export function tunerPanel(view, o) {
     const p = pitch(buf, ac.sampleRate, 60, 1400);
     if (!p) { if (++quiet > 6) { last = []; show(null, 'Canta o toca una nota.'); } return; }
     quiet = 0;
-    // Mediana de las últimas lecturas: quita saltos sueltos (el ataque de la nota, una octava equivocada).
-    last.push(p.f);
-    if (last.length > 5) last.shift();
-    const f = last.slice().sort((a, b) => a - b)[last.length >> 1];
-    show(f);
+    show(steady(last, p.f));
   }
   // Nota en grande, aguja de −50 a +50 cents y qué hacer.
   function show(f, text) {

@@ -79,9 +79,10 @@ function ledger(im, s, h) {
 }
 
 // Cabezas de verdad de un pentagrama a partir de la columna «end» (donde acaban clave, armadura y compás).
+// (again: cabeza que el lector general desechó; solo vale si la segunda mirada da esa misma altura como la mejor)
 function credible(A, i, end) {
   const s = A.st[i], sp = s.sp, im = A.im, old = A.hdr[i].end + sp * 0.3;
-  const all = A.heads.filter((h) => h.staff === i && h.x > end + sp * 0.3).concat(im.heads0.filter((h) => h.staff === i && h.x > end + sp * 0.3 && h.x <= old && ledger(im, s, h)));
+  const all = A.heads.filter((h) => h.staff === i && h.x > end + sp * 0.3).concat(im.heads0.filter((h) => h.staff === i && h.x > end + sp * 0.3 && (h.x <= old || ((h.up || h.dn) && !A.heads.some((o) => o.staff === i && Math.abs(o.x - h.x) < sp * 0.8))) && ledger(im, s, h)).map((h) => (h.x > old ? Object.assign({}, h, { again: true }) : h)));
   const own = all.filter((h) => !h.fake && !h.rest && h.step >= -8 && h.step <= 15 && !barAt(im.cl, s, h.x)).sort((a, b) => a.x - b.x);
   const stem = (h) => h.up || h.dn, near = (h) => own.some((o) => o !== h && stem(o) && Math.abs(o.x - h.x) < sp * 1.3);
   return own.filter((h) => stem(h) || (h.kind === 'hueca' ? whole(im, s, h) : near(h)));
@@ -189,11 +190,12 @@ export function entry(As0, dbg, only) {
         for (let n = 0, x = -1e9; n < hs.length; n++) {
           if (hs[n].x - x < sp * 1.35) continue;
           x = hs[n].x;
-          const col = hs.filter((h) => h.x >= x && h.x - x < sp * 1.35), L = sees(i, x), seen = (h) => L.raw.some((o) => o.v > 1.15 && o.step === h.step && Math.abs(o.x - h.x) < sp * 0.8), round = (h) => !h.up && !h.dn && h.kind === 'hueca';
-          if (!col.some((h) => seen(h) || round(h))) continue;
+          const col = hs.filter((h) => h.x >= x && h.x - x < sp * 1.35), L = sees(i, x), seen = (h) => (h.again ? L : L.raw).some((o) => o.v > 1.15 && o.step === h.step && Math.abs(o.x - h.x) < sp * 0.8), twin = (h) => h.kind === 'hueca' && (h.up || h.dn) && col.some((o) => o !== h && o.step === h.step && Math.abs(o.x - h.x) > sp * 0.8), round = (h) => (!h.up && !h.dn && h.kind === 'hueca') || twin(h); // (twin: dos voces en la misma nota, redonda y blanca pegadas)
+          const lone = (h) => { const v = h.up || h.dn, l = v ? (v.y1 - v.y0) / sp : 0; return l > 2.3 && l < 5 && h.step >= 0 && h.step <= 8; };
+          if (!col.some((h) => seen(h) || round(h) || lone(h))) continue; // (lone: con su plica entera pero borrosa; se da por dudosa)
           // (en la punta de una plica de otra nota no hay cabeza: es el corchete o la barra)
           const tip = (h) => col.some((o) => o !== h && ((o.up && seen(o) && h.y < o.y - sp * 2 && Math.abs(h.y - o.up.y0) < sp * 0.9) || (o.dn && seen(o) && h.y > o.y + sp * 2 && Math.abs(h.y - o.dn.y1) < sp * 0.9)));
-          const ok = col.filter((h) => seen(h) || round(h) || (!tip(h) && !col.some((o) => seen(o) && Math.abs(o.x - h.x) > sp * 0.45 && (h.up || h.dn) !== (o.up || o.dn)))); ok.forEach((h) => { h.sure = seen(h) || round(h); });
+          const ok = col.filter((h) => seen(h) || round(h) || (!tip(h) && !col.some((o) => (seen(o) || twin(o)) && Math.abs(o.x - h.x) > sp * 0.45 && (h.up || h.dn) !== (o.up || o.dn)))); ok.forEach((h) => { h.sure = seen(h) || round(h); });
           put(i, ok.concat(L.filter((o) => o.kind === 'llena' && o.v >= 1.55 && !ok.some((h) => Math.abs(o.step - h.step) <= 1 && Math.abs(o.x - h.x) < sp * 0.8)).map((o) => Object.assign(o, { sure: false, extra: true }))), L); break;
         }
       });

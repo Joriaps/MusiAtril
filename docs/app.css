@@ -127,6 +127,8 @@ button.more { flex: none; min-height: 50px; padding: 6px 18px; font-size: 18px; 
 .bar button { margin: 0 4px; padding: 6px 16px; flex: none; }
 .bar .grow { margin: 0 8px; white-space: nowrap; }
 /* Móvil: la barra no cabía y «Más» quedaba fuera de la pantalla. Botones más justos y, si aun así no caben, otra fila. */
+/* En un concierto con el iPad en vertical: el título en su línea, junto a «Volver», y los botones debajo. */
+@media (max-width: 900px) { .concert .bar { flex-wrap: wrap; } .concert .bar .grow { flex: 1 1 75%; min-width: 0; overflow: hidden; text-overflow: ellipsis; } .concert .bar .grow ~ button { margin-top: 8px; } }
 @media (max-width: 600px) { .bar { flex-wrap: wrap; padding-left: 4px; padding-right: 4px; } .bar button { margin: 2px; padding: 6px 10px; font-size: 17px; } .bar .grow { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; margin: 0 4px; font-size: 16px; } }
 /* Barra de abajo para deslizar por las páginas: se ve con la de arriba. */
 .scrub { position: absolute; z-index: 4; left: 0; right: 0; bottom: 0; height: 84px; background: rgba(28, 43, 58, .94); touch-action: none; }

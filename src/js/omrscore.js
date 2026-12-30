@@ -2,7 +2,7 @@
 // análisis musical que las digitales (music.js). Sin async/await: tiene que funcionar en iOS 10.
 import { analysePage, buildPage } from './omrpage.js';
 import { analyseAll, summarize, partAt } from './music.js';
-import { binarize, staffMetrics, findStaves } from './omr.js';
+import { inkOf } from './omr.js';
 
 // Imagen en gris de una página: la imagen escaneada más grande que lleva dentro (a su resolución original);
 // si no hay ninguna y estamos en un navegador, se dibuja la página en un lienzo.
@@ -64,7 +64,7 @@ function resize(im, f) {
 // Cuánto hay que ampliar: la distancia entre líneas es la mediana de los pentagramas encontrados (una portada sin
 // pentagramas no se amplía).
 export function spFactor(im) {
-  const bin = binarize(im), st = findStaves(bin, staffMetrics(bin)).map((q) => q.sp).sort((a, b) => a - b), sp = st.length >= 2 && st[st.length >> 1] >= 6 ? st[st.length >> 1] : 0, f = sp ? Math.min(4, SPT / sp, MAXPX / im.w) : 1;
+  const st = inkOf(im).st.map((q) => q.sp).sort((a, b) => a - b), sp = st.length >= 2 && st[st.length >> 1] >= 6 ? st[st.length >> 1] : 0, f = sp ? Math.min(4, SPT / sp, MAXPX / im.w) : 1;
   return f;
 }
 export function shrink(im) {
