@@ -134,15 +134,15 @@ export function tunerPanel(view, o) {
     out.gain.value = 1;
     out.connect(c.destination);
     // [veces la nota, volumen, cuánto tarda en apagarse (s)]
-    [[1, 0.32, 1.4], [2, 0.012 + 0.12 * low, 0.9], [3, 0.05 * low, 0.6], [6.27, 0.03, 0.07]].forEach((p) => {
+    [[1, 0.25, 1.5], [2, 0.035 + 0.09 * low, 1.1], [3, 0.014 + 0.035 * low, 0.8], [6.27, 0.012, 0.12]].forEach((p) => {
       if (!p[1]) return;
       const o1 = c.createOscillator(), g = c.createGain();
       o1.frequency.value = f * p[0];
       g.gain.setValueAtTime(0, t);
-      g.gain.linearRampToValueAtTime(p[1], t + 0.008);
-      g.gain.setTargetAtTime(0, t + 0.01, p[2]);
+      g.gain.linearRampToValueAtTime(p[1], t + 0.02); // entrada suave, sin golpe seco
+      g.gain.setTargetAtTime(0, t + 0.022, p[2]);
       o1.connect(g); g.connect(out);
-      o1.start(t); o1.stop(t + Math.min(7, p[2] * 6));
+      o1.start(t); o1.stop(t + p[2] * 6);
       mine.os.push([o1, p[0]]);
     });
     mine.os[0][0].onended = () => { if (tone === mine) tone = null; };
