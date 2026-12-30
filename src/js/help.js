@@ -42,6 +42,11 @@ export function helpTab(body, toLibrary) {
     'Para repasar un trozo, elige el compás en «Empezar en el compás». «Paso a paso» toca un solo compás y se para en el siguiente; «Repetir el compás» lo toca una y otra vez.',
     'Respeta las repeticiones (también D.C., D.S., Fine y Coda), los tresillos y la expresión de la partitura: matices (p, f…), calderones y «rit.». Si quieres ensayar siempre igual, desactiva el botón «Expresión».',
     'Funciona muy bien con partituras hechas con un programa de música (MuseScore, Finale, Sibelius…). Las escaneadas también se pueden escuchar, pero pueden tener notas equivocadas: lo avisa encima de la velocidad. Tarda un poco más (unos segundos por página).');
+  sec('Dar los tonos',
+    'Con la partitura abierta, toca en el centro, pulsa «Más» y luego «Dar los tonos» (en un concierto, «Tonos» arriba). Atril busca la nota con la que entra cada voz y las da de la más grave a la más aguda, con sonido de diapasón.',
+    'Las notas quedan marcadas en la partitura: compruébalas de un vistazo. Si alguna no se lee clara, te lo avisa.',
+    'Toca una nota para oírla sola. Con «−» y «+» la corriges de medio en medio tono; «Añadir nota» pone la que falte. Lo que corrijas se queda guardado con la obra.',
+    'Las voces que entran más tarde salen en gris y no se dan; para darlas, tócalas y pulsa «Darla».');
   if (__WEB__) sec('Afinador',
     'Con la partitura abierta, toca en el centro, pulsa «Más» y luego «Afinador». La primera vez el iPad pide permiso para usar el micrófono.',
     'Canta o toca una nota: sale su nombre en grande y una bolita. Si la bolita está en el centro y se pone verde, estás afinado; si está a la derecha, vas alto (baja); a la izquierda, vas bajo (sube).',

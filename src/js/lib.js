@@ -60,6 +60,7 @@ export function removeDocs(ids) {
       const d = lib.docs[id];
       s.docs.delete(id);
       s.meta.delete('musica/' + id); // notas leídas para escuchar
+      s.meta.delete('tonos/' + id);
       s.notes.delete(db.prefix(id));
       if (d && d.blob) s.chunks.delete(db.prefix(d.blob));
     });

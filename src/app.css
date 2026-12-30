@@ -117,6 +117,7 @@ button.more { flex: none; min-height: 50px; padding: 6px 18px; font-size: 18px; 
 .pline { position: absolute; width: 4px; margin-left: -2px; background: rgba(220, 70, 30, .75); border-radius: 2px; }
 .pline.start { background: rgba(30, 120, 200, .8); width: 5px; }
 .pdot { position: absolute; width: 16px; height: 16px; margin: -8px 0 0 -8px; border-radius: 50%; background: rgba(240, 120, 30, .45); box-shadow: 0 0 0 2px rgba(220, 70, 30, .7); }
+.ring .pdot { width: 22px; height: 22px; margin: -11px 0 0 -11px; background: rgba(240, 120, 30, .16); }
 .picking .stage { cursor: crosshair; }
 .night .page { -webkit-filter: invert(1) hue-rotate(180deg); filter: invert(1) hue-rotate(180deg); }
 .msg { position: absolute; left: 10%; right: 10%; bottom: 110px; text-align: center; color: #fff; pointer-events: none; text-shadow: 0 0 5px #000, 0 0 5px #000; }
@@ -195,6 +196,15 @@ button.more { flex: none; min-height: 50px; padding: 6px 18px; font-size: 18px; 
 .thz { color: #5c5240; }
 .tval { min-width: 118px; text-align: center; }
 .tlab { min-width: 130px; }
+/* Dar los tonos */
+.tones { padding: 6px 18px 8px; max-height: 58%; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+.tnote { margin: 2px 4px; }
+.tchips button { min-height: 58px; }
+.tchip b { display: block; font-size: 24px; line-height: 1.15; }
+.tchip small { display: block; color: inherit; font-size: 14px; }
+.tchip.duda { border-style: dashed; border-color: #b36a00; }
+.tchip.off { opacity: .55; }
+.tchip.suena { background: #f0a040; color: #1c2b3a; }
 @media (max-width: 600px) { .player { padding: 6px 8px; } }
 /* «Reducir tamaño»: franjas antes / después */
 .bwbox { background: #fff; border: 1px solid #c9bfa8; border-radius: 6px; overflow: hidden; margin: 2px 0 10px; min-height: 60px; }

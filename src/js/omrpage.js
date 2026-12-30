@@ -7,7 +7,8 @@ const CLEFC = { G: 0x26, F: 0x3F, C: 0x42, G8: 0x56 };
 
 // analysePage: lo caro, una vez por página; devuelve solo datos pequeños (la imagen se puede soltar).
 // buildPage: aplica armadura, blancas corregidas y tamaño de sistema, y da la página para music.js.
-export function analysePage(img) {
+// (keep: guarda también la imagen limpia y las cabezas de antes de quitar las cabeceras, para «Dar los tonos»)
+export function analysePage(img, keep) {
   const bin = binarize(img), met = staffMetrics(bin), st0 = findStaves(bin, met);
   // Pentagramas de tamaño raro (p. ej. el de «tesituras» de algunas ediciones) fuera.
   const med = st0.map((s) => s.sp).sort((a, b) => a - b)[Math.floor(st0.length / 2)] || 0;
@@ -132,6 +133,7 @@ export function analysePage(img) {
     if ([hdr[i - 1], hdr[i + 1]].some((N) => { const x = at(N); return x !== null && x !== undefined && Math.abs(x - hd.cand.x) < sp * 2.5; })) { hd.end = hd.cand.end; hd.time = true; }
   });
   hdr.forEach((hd) => { delete hd.cand; });
+  const heads0 = keep ? heads.slice() : null;
   heads = heads.filter((h) => h.x > hdr[h.staff].end + st[h.staff].sp * 0.3 && !inClef(h));
   // Líneas adicionales: todas las que hay entre el pentagrama y la nota (una sola no basta: la de otra nota de la columna).
   const ledger = (h) => {
@@ -289,7 +291,9 @@ export function analysePage(img) {
   if (period >= 4) st.forEach((q, i) => { if (highAsAlto(i) && cf(i) === 'G' && cf(i - 1) === 'G' && cf(i - 2) === 'G' && cf(i + 1) === 'F' && (i < 3 || cf(i - 3) === 'F') && piano.indexOf(i) < 0 && piano.indexOf(i - 1) < 0) hdr[i].clef = 'G8'; });
   // Pentagramas por sistema según las claves, si su patrón no es todo igual (sol, sol, sol con 8, fa…).
   const sysPeriod = period && new Set(hdr.slice(0, period).map((h) => h.clef)).size > 1 ? period : 0;
-  return { st, hdr, clefs, accs, verts, heads, dots, rests, groups0, piano, arcs, sysPeriod, byPeriod, tsMid: tsOk, w: img.w, h: img.h, place: img.place };
+  const out = { st, hdr, clefs, accs, verts, heads, dots, rests, groups0, piano, arcs, sysPeriod, byPeriod, tsMid: tsOk, w: img.w, h: img.h, place: img.place };
+  if (keep) out.im = { bin, cl, met, heads0 };
+  return out;
 }
 // Caja de la página en coordenadas de la imagen (y virtual = −fila), contando el margen alrededor del escaneo.
 function pageBox(A) {

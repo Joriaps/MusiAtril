@@ -9,6 +9,7 @@ import { loadNotes, redraw, NoteLayer, COLORS, MARKS, PEN, MARK, TEXT, ERASE, pe
 import { adjustPanel } from './adjust.js';
 import { playerPanel } from './player.js';
 import { tunerPanel } from './tuner.js';
+import { tonesPanel } from './tonespanel.js';
 import { toast, oops, modalOpen, elegir, acciones } from './ui.js';
 
 // o: {list: [idDoc], index, concert, group, title, page, onExit}
@@ -42,7 +43,7 @@ export function openReader(root, o) {
     bar.appendChild(h('button', { click: exit }, '‹ Volver'));
     bar.appendChild(info);
     // En concierto no se edita, pero sí se salta a otra obra o a una página de la obra actual.
-    if (o.concert) { bar.appendChild(h('button', { click: pickWork }, 'Otra obra')); bar.appendChild(h('button', { click: pickPage }, 'Ir a página')); bar.appendChild(h('button', { class: lib.prefs.half ? 'on' : '', click: halfPref }, 'Media página')); return; }
+    if (o.concert) { bar.appendChild(h('button', { click: pickWork }, 'Otra obra')); bar.appendChild(h('button', { click: pickPage }, 'Ir a página')); bar.appendChild(h('button', { class: lib.prefs.half ? 'on' : '', click: halfPref }, 'Media página')); bar.appendChild(h('button', { click: openTones }, '♪ Tonos')); return; }
     bar.appendChild(h('button', { class: annot ? 'on' : '', click: toggleAnnot }, '✎ Anotar'));
     if (many) bar.appendChild(h('button', { click: pickWork }, 'Otra obra'));
     bar.appendChild(h('button', { click: pickPage }, 'Ir a página'));
@@ -61,6 +62,7 @@ export function openReader(root, o) {
   function moreMenu() {
     acciones('Más opciones', [
       { text: '♪ Escuchar la partitura (voces, velocidad)', fn: openPlayer },
+      { text: '♪ Dar los tonos (la nota de entrada de cada voz)', fn: openTones },
       __WEB__ ? { text: 'Afinador (escucha qué nota cantas o tocas)', fn: openTuner } : null,
       { text: 'Mejorar la imagen (brillo, recortar, girar)', fn: openAdjust },
       { text: 'Cambiar la vista (página entera, al ancho, dos páginas)', fn: pickFit },
@@ -281,6 +283,7 @@ export function openReader(root, o) {
       if (!m) { if (o) o.style.display = 'none'; return; }
       if (!o) { o = slot.mk = h('div', { class: 'pmark' }); o.line = h('div', { class: 'pline' }); o.appendChild(o.line); o.dots = []; slot.el.appendChild(o); }
       o.style.display = '';
+      o.className = 'pmark' + (m.ring ? ' ring' : '');
       const L = m.line && m.line.pg === slot.n ? m.line : null;
       o.line.style.display = L ? '' : 'none';
       o.line.className = 'pline' + (m.start ? ' start' : '');
@@ -749,6 +752,23 @@ export function openReader(root, o) {
     });
     // Mientras se escucha, la barra de arriba solo estorba (tapa el principio de la página que se sigue): fuera. Al
     // cerrar el reproductor vuelve.
+    clearTimeout(barTimer);
+    bar.classList.add('hidden');
+  }
+  // --- dar los tonos: la nota de entrada de cada voz, marcada en la partitura.
+  function openTones() {
+    if (panel) closePanel();
+    if (!pdf) return;
+    if (annot) toggleAnnot();
+    if (half) { half = false; dropHalf(); label(); }
+    view.classList.add('haspanel');
+    panel = tonesPanel(view, {
+      pdf: () => pdf, doc,
+      goPage: (n) => { if (dead || !pdf || n < 1 || n > pdf.pages || (n >= page && n < page + step())) return; page = n; offset = 0; show(); },
+      marks: (m) => { marks = m; drawMarks(); },
+      resized: (hgt) => { if (Math.abs(hgt - lift) > 2) { lift = hgt; offset = Math.min(offset, overflow()); scroll(); } },
+      close: closePanel,
+    });
     clearTimeout(barTimer);
     bar.classList.add('hidden');
   }

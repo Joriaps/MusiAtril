@@ -296,8 +296,10 @@ export function replacePdf(old, data) {
       s.imports.delete(rec.blob);
       if (cur.blob && !shared) s.chunks.delete(db.prefix(cur.blob));
       // Lo leído para escuchar sigue valiendo: el lector de notas ve la misma imagen en blanco y negro.
-      const r = s.meta.get('musica/' + doc.id);
-      r.onsuccess = () => { const c = r.result; if (c && c.hash === cur.hash) s.meta.put(Object.assign({}, c, { hash }), 'musica/' + doc.id); };
+      ['musica/', 'tonos/'].forEach((k) => {
+        const r = s.meta.get(k + doc.id);
+        r.onsuccess = () => { const c = r.result; if (c && c.hash === cur.hash) s.meta.put(Object.assign({}, c, { hash }), k + doc.id); };
+      });
     }).then(() => { lib.docs[doc.id] = doc; if (!shared) pagecache.dropDoc(cur.blob); return doc; });
   }).catch((e) => discard(rec).then(() => { throw e; }, () => { throw e; }));
 }
