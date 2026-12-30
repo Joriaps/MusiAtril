@@ -108,6 +108,8 @@ button.more { flex: none; min-height: 50px; padding: 6px 18px; font-size: 18px; 
 .page canvas { display: block; }
 .halftop { position: absolute; top: 0; left: 0; right: 0; overflow: hidden; background: #2b2b2b; border-bottom: 3px solid #9a8f7a; box-shadow: 0 3px 8px rgba(0, 0, 0, 0.35); }
 .halfin { position: absolute; top: 0; left: 0; right: 0; overflow: hidden; }
+.halftop.side { right: 50%; border-bottom: 0; border-right: 3px solid #9a8f7a; box-shadow: 3px 0 8px rgba(0, 0, 0, 0.35); }
+.halftop.side .halfin { right: auto; }
 .night .halftop { background: #000; border-bottom-color: #555; }
 .page .over { position: absolute; top: 0; left: 0; }
 /* Reproductor: por dónde va (línea y notas que suenan) y el compás de inicio. */
@@ -191,6 +193,8 @@ button.more { flex: none; min-height: 50px; padding: 6px 18px; font-size: 18px; 
 .tuner.ok .tname { color: #2e8b3a; }
 .tsay { font-size: 20px; min-height: 26px; }
 .thz { color: #5c5240; }
+.tval { min-width: 118px; text-align: center; }
+.tlab { min-width: 130px; }
 @media (max-width: 600px) { .player { padding: 6px 8px; } }
 /* «Reducir tamaño»: franjas antes / después */
 .bwbox { background: #fff; border: 1px solid #c9bfa8; border-radius: 6px; overflow: hidden; margin: 2px 0 10px; min-height: 60px; }

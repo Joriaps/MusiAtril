@@ -24,7 +24,7 @@ export function helpTab(body, toLibrary) {
     'Toca una partitura para abrirla.',
     'Toca en la parte derecha de la página para pasar a la siguiente, y en la parte izquierda para volver a la anterior.',
     'Toca en el centro para ver los botones de arriba. Se esconden solos al cabo de unos segundos. Con un pedal también se pasa página.',
-    'Con «Media página» (en «Opciones» o en «Más» de la partitura), al pasar cambia primero solo la mitad de arriba: así ves el final de lo que tocas y el principio de lo que viene. Al pasar otra vez sale la página siguiente entera.',
+    'Con «Media página» (se pone en «Opciones», en «Más» de la partitura o, en un concierto, tocando en el centro), al pasar cambia primero solo la mitad de arriba: así ves el final de lo que tocas y el principio de lo que viene. Al pasar otra vez sale la página siguiente entera.',
     'Con los botones a la vista, abajo sale una barra: desliza el dedo por ella y verás qué página es; al soltar, va a esa página.',
     __WEB__ ? 'Las partituras escaneadas muy grandes tardan un poco en cada página la primera vez. Mientras lees, Atril va preparando las siguientes y las guarda: las páginas ya vistas o preparadas salen al momento.' : null,
     'Para ampliar, separa dos dedos sobre la partitura. Con la página ampliada, arrastra un dedo para moverte por ella. Al pasar página vuelve a su tamaño.');
@@ -45,7 +45,8 @@ export function helpTab(body, toLibrary) {
   if (__WEB__) sec('Afinador',
     'Con la partitura abierta, toca en el centro, pulsa «Más» y luego «Afinador». La primera vez el iPad pide permiso para usar el micrófono.',
     'Canta o toca una nota: sale su nombre en grande y una bolita. Si la bolita está en el centro y se pone verde, estás afinado; si está a la derecha, vas alto (baja); a la izquierda, vas bajo (sube).',
-    '«Dar el La» hace sonar el La durante dos segundos. Con «−» y «+» puedes cambiar el La de referencia (normalmente 440 Hz).');
+    '«Dar la nota» suena como un diapasón: al abrir es el La, y con «−» y «+» eliges otra.',
+    '«La de referencia» es la afinación general. Lo normal es 440 Hz; si la cambias, se mueven con ella todas las notas. «Restablecer 440» la deja como estaba.');
   sec('Ensayos',
     'En «Ensayos» puedes hacer una carpeta por cada coral o grupo y meter en ella sus obras. Una misma partitura puede estar en varios ensayos sin ocupar más espacio.',
     'Para meter una partitura, en «Partituras» pulsa «Más» en ella y luego «Añadir a un ensayo». O entra en el ensayo y pulsa «Añadir obras».',

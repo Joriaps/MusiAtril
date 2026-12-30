@@ -42,7 +42,7 @@ export function openReader(root, o) {
     bar.appendChild(h('button', { click: exit }, '‹ Volver'));
     bar.appendChild(info);
     // En concierto no se edita, pero sí se salta a otra obra o a una página de la obra actual.
-    if (o.concert) { bar.appendChild(h('button', { click: pickWork }, 'Otra obra')); bar.appendChild(h('button', { click: pickPage }, 'Ir a página')); return; }
+    if (o.concert) { bar.appendChild(h('button', { click: pickWork }, 'Otra obra')); bar.appendChild(h('button', { click: pickPage }, 'Ir a página')); bar.appendChild(h('button', { class: lib.prefs.half ? 'on' : '', click: halfPref }, 'Media página')); return; }
     bar.appendChild(h('button', { class: annot ? 'on' : '', click: toggleAnnot }, '✎ Anotar'));
     if (many) bar.appendChild(h('button', { click: pickWork }, 'Otra obra'));
     bar.appendChild(h('button', { click: pickPage }, 'Ir a página'));
@@ -65,7 +65,7 @@ export function openReader(root, o) {
       { text: 'Mejorar la imagen (brillo, recortar, girar)', fn: openAdjust },
       { text: 'Cambiar la vista (página entera, al ancho, dos páginas)', fn: pickFit },
       { text: lib.prefs.night ? 'Quitar el modo noche' : 'Modo noche (fondo negro)', fn: night },
-      { text: lib.prefs.half ? 'Pasar la página entera' : 'Pasar media página (primero la mitad de arriba)', fn: halfPref },
+      { text: lib.prefs.half ? 'Quitar media página (pasar la página entera)' : 'Media página (al pasar, primero cambia una mitad)', fn: halfPref },
     ]);
   }
 
@@ -92,7 +92,7 @@ export function openReader(root, o) {
   }
   function label() {
     const d = doc(), t = d ? d.name : '', last = Math.min(page + step() - 1, pdf ? pdf.pages : page);
-    const n = pdf ? (half ? page + '–' + (page + 1) : last > page ? page + '–' + last : page) + '/' + pdf.pages : '';
+    const n = pdf ? (half ? (page + step() - 1) + '–' + (page + step()) : last > page ? page + '–' + last : page) + '/' + pdf.pages : '';
     const g = scope && lib.groups[scope];
     info.textContent = (g ? g.name + ' · ' : '') + (many ? (index + 1) + ' de ' + o.list.length + ' · ' : '') + t + (n ? ' · ' + n : '');
     count.textContent = n;
@@ -107,13 +107,17 @@ export function openReader(root, o) {
   function halfPref() {
     pref('half', lib.prefs.half ? 0 : 1).catch(oops);
     if (!lib.prefs.half && half) { half = false; dropHalf(); label(); }
-    toast(lib.prefs.half ? 'Al pasar página, primero cambia la mitad de arriba.' : 'Al pasar página, cambia la página entera.');
+    // «Al ancho» avanza por pantallas y ahí no hay media página: se pasa a página entera para que se note.
+    if (lib.prefs.half && lib.prefs.fit === 'width') { pref('fit', 'page').catch(oops); offset = 0; show(true); }
+    buildBar(); hideBarLater();
+    toast(!lib.prefs.half ? 'Media página quitada: al pasar cambia la página entera.' : two() ? 'Media página puesta: al pasar cambia primero la página de la izquierda.' : 'Media página puesta: al pasar cambia primero la parte de arriba.');
   }
   function pickFit() {
     elegir('Vista', [{ v: 'page', text: 'Página entera' }, { v: 'width', text: 'Ajustar al ancho (avanza por pantallas)' }, { v: 'two', text: 'Dos páginas en horizontal' }]).then((v) => {
       if (!v || dead) return;
       pref('fit', v).catch(oops);
       half = false; offset = 0; show(true);
+      if (v === 'width' && lib.prefs.half) toast('Con «Ajustar al ancho» no hay media página: avanza por pantallas.');
     });
   }
   function pickPage() {
@@ -320,15 +324,18 @@ export function openReader(root, o) {
     if (half) attachHalf();
     label();
   }
-  // --- media página. Solo con una página a la vista y entera, sin anotar ni paneles abiertos.
-  function halfOk() { return !!lib.prefs.half && !!pdf && lib.prefs.fit !== 'width' && step() === 1 && !crop && !annot && !panel; }
+  // --- media página. Con la página entera a la vista (una o dos), sin anotar ni paneles abiertos.
+  function halfOk() { return !!lib.prefs.half && !!pdf && lib.prefs.fit !== 'width' && !crop && !annot && !panel; }
   // Encima de la página actual, la parte de arriba de la siguiente. Se corta entre dos sistemas de la actual (lo de
   // debajo sigue entero) y la siguiente se enseña hasta su último sistema completo antes del corte.
   function attachHalf() {
     dropHalf();
     if (!half || !shown || !pdf) return;
-    const t = token, n = page + 1, cur = shown;
+    const t = token, n = page + step(), cur = shown, pair = step() === 2;
+    const wait = setTimeout(() => { if (t === token && half && !dead) msg.textContent = 'Cargando…'; }, 250);
+    const ready = () => { clearTimeout(wait); if (t === token && !dead) msg.textContent = ''; };
     prepare(n).then((sp) => {
+      ready();
       if (!sp || t !== token || !half || dead || shown !== cur || top2) return;
       const wrap = h('div', { class: 'halftop' }), inner = h('div', { class: 'halfin' });
       wrap.appendChild(inner);
@@ -337,11 +344,23 @@ export function openReader(root, o) {
       const sz0 = size(), hh = sp.slots[0] ? sp.slots[0].geo.cssH : 0, f = hh > sz0[1] ? sz0[1] / hh : 1;
       sp.el.style.top = Math.max(0, Math.floor((sz0[1] - hh * f) / 2)) + 'px';
       sp.el.style.webkitTransform = sp.el.style.transform = f < 1 ? 'translate3d(' + Math.round(sz0[0] * (1 - f) / 2) + 'px,0,0) scale(' + f + ')' : 'translate3d(0,0,0)';
+      top2 = { wrap, sp };
+      if (pair) {
+        // Dos páginas: cambia primero la de la izquierda. Una última página suelta va centrada: se lleva a su sitio.
+        wrap.className = 'halftop side';
+        if (sp.slots.length === 1) sp.el.style.webkitTransform = sp.el.style.transform = 'translate3d(' + -Math.round(sp.slots[0].geo.cssW / 2) + 'px,0,0)';
+        wrap.style.height = inner.style.height = sz0[1] + 'px';
+        inner.style.width = sz0[0] + 'px';
+        return;
+      }
       const c = splitAt(cur, sp);
       wrap.style.height = c.y + 'px';
       inner.style.height = c.yb + 'px';
-      top2 = { wrap, sp };
-    }).catch(() => null);
+    }).catch(() => {
+      // Si no se puede enseñar media, se pasa entera: un toque nunca se queda sin efecto.
+      ready();
+      if (t === token && half && !dead) { half = false; page = n; offset = 0; show(); }
+    });
   }
   function dropHalf() {
     if (!top2) return;
@@ -566,9 +585,9 @@ export function openReader(root, o) {
     if (busy || !pdf || crop) return;
     // Media página: entre una página y la siguiente se pasa primero la mitad de arriba.
     if (halfOk() && zoom <= 1.02) {
-      if (d > 0 && !half && page < pdf.pages) { hideBar(); dir = 1; half = true; label(); ahead(); attachHalf(); return; }
-      if (d < 0 && half) { half = false; dropHalf(); label(); return; }
-      if (d < 0 && !half && page > 1) { hideBar(); dir = -1; half = true; page -= 1; offset = 0; show(); return; }
+      if (d > 0 && !half && page + step() <= pdf.pages) { hideBar(); dir = 1; half = true; label(); ahead(); attachHalf(); return; }
+      if (d < 0 && half) { half = false; msg.textContent = ''; dropHalf(); label(); return; }
+      if (d < 0 && !half && page > step()) { hideBar(); dir = -1; half = true; page -= step(); offset = 0; show(); return; }
     }
     half = false;
     const room = overflow(), hh = size()[1] * 0.88;

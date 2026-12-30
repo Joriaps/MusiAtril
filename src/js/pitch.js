@@ -7,7 +7,8 @@ export function pitch(buf, sr, lo, hi) {
   let rms = 0;
   for (let i = 0; i < N; i++) rms += buf[i] * buf[i];
   rms = Math.sqrt(rms / N);
-  if (rms < 0.01) return null;
+  // Umbral bajo: sin ganancia automática, una voz floja llega muy bajita. El ruido lo descarta la falta de periodo.
+  if (rms < 0.004) return null;
   const tMin = Math.max(2, Math.floor(sr / (hi || 1400))), tMax = Math.min(W - 2, Math.ceil(sr / (lo || 55)));
   const d = new Float32Array(tMax + 2);
   for (let t = 1; t <= tMax + 1; t++) {
