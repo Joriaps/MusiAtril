@@ -135,8 +135,8 @@ export function tunerPanel(view, o) {
     const t = c.currentTime + 0.02, f = hzDe(dar), low = Math.max(0, Math.min(1, (350 - f) / 200)), out = c.createGain(), mine = { out, os: [] };
     out.gain.value = 1;
     out.connect(c.destination);
-    // El de verdad suena casi medio minuto; aquí se va del todo entre los 6 y los 10 s.
-    out.gain.setValueAtTime(1, t + 6); out.gain.setTargetAtTime(0, t + 6, 0.7);
+    // El de verdad suena casi medio minuto; aquí, 3 s como mucho: desde 1,8 s se apaga sin corte.
+    out.gain.setValueAtTime(1, t + 1.8); out.gain.setTargetAtTime(0, t + 1.8, 0.25);
     // [veces la nota, volumen, cuánto tarda en apagarse (s)]
     [[1, 0.1, 5.8], [2, 0.0022 + 0.04 * low, 2.6], [3, 0.016 * low, 1.8], [6.13, 0.009, 0.36], [11.67, 0.0008, 0.28]].forEach((p) => {
       if (!p[1] || f * p[0] > 12000) return;
@@ -146,7 +146,7 @@ export function tunerPanel(view, o) {
       g.gain.linearRampToValueAtTime(p[1], t + 0.012); // entrada suave, sin golpe seco
       g.gain.setTargetAtTime(0, t + 0.014, p[2]);
       o1.connect(g); g.connect(out);
-      o1.start(t); o1.stop(t + Math.min(10, p[2] * 7));
+      o1.start(t); o1.stop(t + Math.min(3, p[2] * 7));
       mine.os.push([o1, p[0]]);
     });
     mine.os[0][0].onended = () => { if (tone === mine) tone = null; };
