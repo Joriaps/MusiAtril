@@ -124,8 +124,10 @@ export function tunerPanel(view, o) {
     say.textContent = ok ? 'Afinado' : c > 0 ? 'Alto (+' + c + ' cents): baja' + poco : 'Bajo (' + c + ' cents): sube' + poco;
     hz.textContent = f.toFixed(1) + ' Hz';
   }
-  // Suena como un diapasón: un golpe metálico muy corto (su parcial propio, a 6,27 veces la nota) y un tono casi puro
-  // que se apaga poco a poco. En las graves se añaden armónicos suaves: el altavoz del iPad apenas da el fundamental.
+  // Diapasón copiado de uno real (se midió la grabación CC0 «Tuning-fork-440Hz.ogg» de Wikimedia Commons): tono casi
+  // puro que tarda mucho en apagarse, la octava a −33 dB y el timbre del acero a 6,13 y 11,67 veces la nota, que muere en
+  // medio segundo (aquí un poco más presente). En las graves, la octava y la doceava suben: el altavoz del iPad apenas da
+  // el fundamental.
   function give() {
     let c;
     try { c = context(); } catch (e) { oops(e); return; }
@@ -133,16 +135,18 @@ export function tunerPanel(view, o) {
     const t = c.currentTime + 0.02, f = hzDe(dar), low = Math.max(0, Math.min(1, (350 - f) / 200)), out = c.createGain(), mine = { out, os: [] };
     out.gain.value = 1;
     out.connect(c.destination);
+    // El de verdad suena casi medio minuto; aquí se va del todo entre los 6 y los 10 s.
+    out.gain.setValueAtTime(1, t + 6); out.gain.setTargetAtTime(0, t + 6, 0.7);
     // [veces la nota, volumen, cuánto tarda en apagarse (s)]
-    [[1, 0.25, 1.5], [2, 0.035 + 0.09 * low, 1.1], [3, 0.014 + 0.035 * low, 0.8], [6.27, 0.012, 0.12]].forEach((p) => {
-      if (!p[1]) return;
+    [[1, 0.1, 5.8], [2, 0.0022 + 0.04 * low, 2.6], [3, 0.016 * low, 1.8], [6.13, 0.009, 0.36], [11.67, 0.0008, 0.28]].forEach((p) => {
+      if (!p[1] || f * p[0] > 12000) return;
       const o1 = c.createOscillator(), g = c.createGain();
       o1.frequency.value = f * p[0];
       g.gain.setValueAtTime(0, t);
-      g.gain.linearRampToValueAtTime(p[1], t + 0.02); // entrada suave, sin golpe seco
-      g.gain.setTargetAtTime(0, t + 0.022, p[2]);
+      g.gain.linearRampToValueAtTime(p[1], t + 0.012); // entrada suave, sin golpe seco
+      g.gain.setTargetAtTime(0, t + 0.014, p[2]);
       o1.connect(g); g.connect(out);
-      o1.start(t); o1.stop(t + p[2] * 6);
+      o1.start(t); o1.stop(t + Math.min(10, p[2] * 7));
       mine.os.push([o1, p[0]]);
     });
     mine.os[0][0].onended = () => { if (tone === mine) tone = null; };
@@ -153,6 +157,7 @@ export function tunerPanel(view, o) {
     if (!tone) return;
     const x = tone, t = ac.currentTime;
     tone = null;
+    x.out.gain.cancelScheduledValues(t);
     x.out.gain.setTargetAtTime(0, t, 0.02);
     x.os.forEach((p) => { try { p[0].stop(t + 0.15); } catch (e) { /* ya */ } });
   }
