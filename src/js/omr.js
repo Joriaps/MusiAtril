@@ -236,8 +236,24 @@ function integral0(cl) {
 }
 
 // Plicas y barras de compás: tramos verticales finos y largos.
-export function findVerticals(cl, met) {
-  const { w, h, b } = cl, minLen = Math.round(met.space * 2.2), segs = [];
+// gap: huecos que se saltan (plicas de fotocopia cortadas), mirando también las columnas de al lado.
+export function findVerticals(cl, met, gap) {
+  const { w, h, b } = cl, minLen = Math.round(met.space * (gap ? 2 : 2.2)), segs = [];
+  if (gap) {
+    // (por filas y sin tocar el papel en blanco: por columnas tardaba cuatro veces más)
+    const Y0 = new Int32Array(w).fill(-1), last = new Int32Array(w), n = new Int32Array(w);
+    const close = (x) => { const len = last[x] - Y0[x] + 1; if (len >= minLen && n[x] > len * 0.75) segs.push({ x, y0: Y0[x], y1: last[x] }); };
+    for (let y = 0; y < h; y++) {
+      const r = y * w;
+      for (let x = 1; x < w - 1; x++) {
+        if (!b[r + x + 1]) { if (!b[r + x] && !b[r + x - 1]) continue; }
+        if (Y0[x] >= 0 && y - last[x] > gap + 1) { close(x); Y0[x] = -1; }
+        if (Y0[x] < 0) { Y0[x] = y; n[x] = 0; }
+        last[x] = y; n[x]++;
+      }
+    }
+    for (let x = 1; x < w - 1; x++) if (Y0[x] >= 0) close(x);
+  } else
   for (let x = 0; x < w; x++) {
     let y0 = -1;
     for (let y = 0; y <= h; y++) {
@@ -309,6 +325,82 @@ export function orphanStems(heads, verts, staves, bin) {
   return heads.concat(add).sort((a, b) => a.staff - b.staff || a.x - b.x);
 }
 
+// Plica suelta con una blanca de contorno roto en su punta: con la plica (y su línea adicional, si va fuera) basta con que
+// se vea casi todo el óvalo y el centro esté en blanco.
+export function brokenHalves(heads, verts0, staves, bin, cl, met) {
+  const loose = findVerticals(cl, met, Math.round(met.space * 0.28)).filter((v) => !verts0.some((q) => Math.abs(q.x - v.x) < met.space * 0.3 && Math.min(q.y1, v.y1) - Math.max(q.y0, v.y0) > 0)), verts = verts0.concat(loose);
+  const used = new Set(); heads.forEach((h) => { if (h.up) used.add(h.up); if (h.dn) used.add(h.dn); });
+  const add = [], I = integral(cl), B = integral(bin);
+  const R = [[0.5, 0.34], [0.58, 0.4], [0.66, 0.44]].map(([rx, ry]) => Array.from({ length: 24 }, (_, k) => { const t = k / 24 * Math.PI * 2, ex = Math.cos(t) * rx, ey = Math.sin(t) * ry; return [ex * Math.cos(-0.35) - ey * Math.sin(-0.35), ex * Math.sin(-0.35) + ey * Math.cos(-0.35)]; }));
+  const ring = (F, x, y, sp, need) => { // (deja un tamaño en cuanto ya no puede llegar a lo que hace falta)
+    let best = 0;
+    for (let r = 0; r < R.length; r++) {
+      let hit = 0;
+      for (let k = 0; k < 24; k++) {
+        const X = Math.round(x + R[r][k][0] * sp), Y = Math.round(y + R[r][k][1] * sp);
+        if (F(X - 1, Y - 1, X + 2, Y + 2) > 0.2) hit++; else if (hit + 23 - k < need * 24) break;
+      }
+      if (hit > best) best = hit;
+    }
+    return best / 24;
+  };
+  verts.forEach((v) => {
+    if (used.has(v)) return;
+    const si = staves.findIndex((s) => v.x > s.x0 + s.sp * 3 && v.x < s.x1 && v.y1 > s.lineY(0, v.x) - s.sp * 4 && v.y0 < s.lineY(4, v.x) + s.sp * 4);
+    if (si < 0) return;
+    const s = staves[si], sp = s.sp, len = (v.y1 - v.y0) / sp;
+    if (sp < 18 || len < 2 || len > 4.2) return;
+    if (Math.abs(v.y0 - s.lineY(0, v.x)) < sp * 0.4 && Math.abs(v.y1 - s.lineY(4, v.x)) < sp * 0.4) return; // (barra de compás)
+    let best = null;
+    [1, -1].forEach((d) => {
+      const ye = d > 0 ? v.y1 : v.y0;
+      for (let k = sp * 0.35; k <= sp * 0.8; k++) for (let y = Math.round(ye - sp * 0.6); y <= ye + sp * 0.6; y++) {
+        // (la altura, sin ajustar al paso: fuera del pentagrama, las rayitas de un original a mano no guardan la distancia)
+        const x = v.x - d * k, step = Math.round((y - s.lineY(0, x)) / (sp / 2));
+        if (step < -7 || step > 15 || (step >= -1 && step <= 9 && Math.abs(y - s.lineY(0, x) - step * sp / 2) > sp * 0.15)) continue;
+        const rb = ring(B, x, y, sp, 0.8);
+        if (rb < 0.8) continue;
+        const least = step < -1 || step > 9 ? 0.4 : 0.55, rc = ring(I, x, y, sp, least);
+        if (rc < least) continue;
+        // Centro en blanco, sin contar las filas de línea (tinta de lado a lado).
+        let n = 0, m = 0;
+        for (let yy = Math.round(y - sp * 0.22); yy <= Math.round(y + sp * 0.22); yy++) {
+          let row = 0; for (let xx = Math.round(x - sp * 1.2); xx <= x + sp * 1.2; xx++) if (bin.b[yy * bin.w + xx]) row++;
+          if (row > sp * 1.7) continue;
+          for (let xx = Math.round(x - sp * 0.2); xx <= Math.round(x + sp * 0.2); xx++) { m++; if (bin.b[yy * bin.w + xx]) n++; }
+        }
+        if (m < 4 || m < sp * sp * 0.04 || n / m > 0.25) continue;
+        const score = rb + rc - n / m;
+        if (!best || score > best.score) best = { staff: si, step, x, y: s.lineY(0, x) + step * sp / 2, y0: y, kind: 'hueca', score, inner: n / m, ring: rb, up: d > 0 ? v : null, dn: d > 0 ? null : v, orphan: true };
+      }
+    });
+    if (!best) return;
+    // Ni el hueco entre dos barras de corchea (filas de tinta seguida mucho más largas que una cabeza), ni la punta de una
+    // plica que en la otra ya tiene una cabeza llena.
+    let bar = 0;
+    for (let y = Math.round(best.y - sp * 0.9); y <= best.y + sp * 0.9; y++) { let run = 0; for (let x = Math.round(best.x - sp * 2); x <= best.x + sp * 2; x++) { run = cl.b[y * cl.w + x] ? run + 1 : 0; if (run > sp * 1.7) { bar++; break; } } }
+    const dd = best.up ? 1 : -1, ye = best.up ? v.y0 : v.y1, bx = v.x + dd * sp * 0.55, full = (x) => I(x - sp * 0.3, ye - sp * 0.3, x + sp * 0.3, ye + sp * 0.3);
+    // (fuera del pentagrama, con otra raya igual al otro lado: la cuadrícula de un acorde de guitarra)
+    if ((best.step < -1 || best.step > 9) && verts.some((q) => q !== v && (best.x - q.x) * dd > 0 && Math.abs(best.x - q.x) < sp * 1.5 && Math.min(q.y1, v.y1) - Math.max(q.y0, v.y0) > (v.y1 - v.y0) * 0.6)) return;
+    if (crossTip(cl, v.x, ye, sp, best.step > -2 && best.step < 10) || bar > sp * 0.3 || full(bx) > 0.75 || full(v.x - dd * sp * 0.55) > 0.75) return;
+    // Redondas apiladas: la «plica» son los bordes de las otras. Si la de al lado, hacia donde iría la plica, no la tiene, es otra redonda.
+    const tip = best.up ? v.y0 : v.y1, mate = heads.filter((g) => g.staff === si && g.kind === 'hueca' && Math.abs(g.x - best.x) < sp * 0.5 && (best.y - g.y) * dd > sp * 0.6 && (g.y - tip) * dd > -sp * 0.8);
+    if (loose.indexOf(v) >= 0) {
+      if (best.ring < 0.88 || best.inner > 0.2) return;
+      // (las otras pueden no haberse visto: entonces hay tinta igual al otro lado de la cabeza casi hasta la punta)
+      const mx = Math.round(2 * best.x - v.x); let e = 0;
+      for (let q = sp * 0.75; q < (best.y - tip) * dd; q++) { const yy = Math.round(best.y - dd * q); if (cl.b[yy * cl.w + mx] || cl.b[yy * cl.w + mx - 2] || cl.b[yy * cl.w + mx + 2]) e = q; }
+      if (e && (best.y - tip) * dd - e < sp * 1.2) best.up = best.dn = null;
+    }
+    if (mate.length && (best.up || best.dn)) {
+      const far = Math.min.apply(null, mate.map((g) => (g.y - tip) * dd));
+      if (far < sp * 1.6) { if (mate.some((g) => g.up || g.dn) || best.ring < 0.88) return; best.up = best.dn = null; }
+    }
+    if (!fakeHole(best, heads, staves, bin) && !heads.concat(add).some((h) => h.staff === si && Math.abs(h.x - best.x) < sp * 0.9 && Math.abs(h.y - best.y) < sp * 0.7)) add.push(best);
+  });
+  return heads.concat(add).sort((a, b) => a.staff - b.staff || a.x - b.x);
+}
+
 // Fotocopia: una barra sale a trozos en la misma columna. Los trozos alineados con huecos de menos de 1,2 espacios
 // son la misma línea (dos plicas de pentagramas distintos quedan mucho más lejos). Las plicas ya asignadas no se tocan.
 export function joinPieces(verts, heads, met) {
@@ -363,7 +455,7 @@ export function findHeads(cl, met, staves, bin) {
           const sideL = ink(x - hw * 1.9, y - hh * 0.4, x - hw * 1.2, y + hh * 0.4), sideR = ink(x + hw * 1.2, y - hh * 0.4, x + hw * 1.9, y + hh * 0.4);
           if (ring >= 0.75 && !(sideL > 0.6 && sideR > 0.6)) {
             const inner = ink(x - hw * 0.32, y - hh * 0.35, x + hw * 0.32, y + hh * 0.35);
-            if (inner > 0.8 && full > 0.7) { kind = 'llena'; score = full + ring; }
+            if (inner > 0.8 && (full > 0.7 || (full > 0.64 && ring >= 0.95 && inner > 0.95))) { kind = 'llena'; score = full + ring; }
             else if (inner < 0.7 && (full > 0.42 || (ring >= 0.85 && inner < 0.35))) { kind = 'hueca'; score = ring + (1 - inner) * 0.5; }
             if ((kind === 'llena' || (!kind && full <= 0.7)) && (step < -1 || step > 9) && step % 2 === 0) {
               // Blanca sobre una línea adicional: la línea la cruza por el centro. Sin contar sus filas (más tinta en la fila
@@ -433,8 +525,54 @@ export function findHeads(cl, met, staves, bin) {
   return keep.sort((a, b) => a.staff - b.staff || a.x - b.x);
 }
 
+// Lo que parece una blanca y no lo es: el hueco entre la plica de una negra y su corchete, o entre dos barras de compás.
+function fakeHole(h, heads, staves, bin) {
+  const s = staves[h.staff], sp = s.sp, a = Math.round(s.lineY(0, h.x)), z = Math.round(s.lineY(4, h.x));
+  if (heads.some((g) => { const v = g.up || g.dn; return g !== h && g.staff === h.staff && g.kind === 'llena' && Math.abs(g.x - h.x) < sp * 1.5 && (v ? h.y > v.y0 - sp * 0.5 && h.y < v.y1 + sp * 0.5 : Math.abs(g.x - h.x) < sp * 1.2 && Math.abs(g.y - h.y) < sp * 3.8); })) return true;
+  // (una columna con tinta en todo el alto del pentagrama: barra, no plica)
+  if (h.y < a - sp * 0.3 || h.y > z + sp * 0.3) return false;
+  for (let d = -Math.round(sp); d <= sp; d++) { const x = Math.round(h.x + d); let n = 0; for (let y = a; y <= z; y++) if (bin.b[y * bin.w + x]) n++; if (n > (z - a) * 0.95) return true; }
+  return false;
+}
+
+// ¿Sale un trazo horizontal de la punta de la plica? Una blanca no lleva barra ni corchete: será una corchea, el recuadro de
+// un número de ensayo o el diagrama de un acorde de guitarra.
+function crossTip(cl, x, y, sp, thick) { // thick: solo si es gruesa (dentro del pentagrama: la punta puede tocar un regulador)
+  for (const d of [-1, 1]) { let rows = 0; for (let q = -Math.round(sp * 0.3); q <= sp * 0.3; q++) {
+    let n = 0, m = 0;
+    for (let k = Math.round(sp * 0.2); k <= sp * 0.75; k++) { m++; if (cl.b[Math.round(y + q) * cl.w + Math.round(x + d * k)]) n++; }
+    if (n >= m * 0.95 && ++rows > (thick ? sp * 0.25 : 0)) return true;
+  } }
+  return false;
+}
+
+// Plica rota en trozos (fotocopia gastada): junto a una blanca sin plica, una columna con tinta en casi dos tercios de lo que
+// mide una plica, que acaba en la cabeza (si sigue al otro lado es una barra de compás o el palo de otra cosa).
+function brokenStem(h, heads, staves, cl, bin) {
+  const s = staves[h.staff], sp = s.sp, { w, b } = cl;
+  if (fakeHole(h, heads, staves, bin || cl)) return;
+  let best = null;
+  [1, -1].forEach((d) => { // 1: sube por la derecha; -1: baja por la izquierda
+    // (con otra cabeza más allá, la columna es el borde de las redondas apiladas; y si es un acorde, la plica es de la última)
+    if (heads.some((g) => g !== h && g.staff === h.staff && Math.abs(g.x - h.x) < sp * 0.6 && (h.y - g.y) * d > sp * 0.6 && (h.y - g.y) * d < sp * 3)) return;
+    for (let k = sp * 0.35; k <= sp * 0.85; k++) {
+      const x = Math.round(h.x + d * k), on = (y) => b[y * w + x - 1] || b[y * w + x] || b[y * w + x + 1];
+      const part = (a, z) => { let n = 0, m = 0; for (let q = Math.round(a * sp); q <= z * sp; q++) { m++; if (on(Math.round(h.y - d * q))) n++; } return n / m; };
+      const f = part(0.3, 2.5);
+      if (f < 0.62 || part(1.7, 2.5) < 0.5 || part(0.9, 1.7) < 0.5 || part(-1.6, -0.7) > 0.35) continue;
+      if (!best || f > best.f) best = { f, d, x };
+    }
+  });
+  if (!best) return;
+  let q = sp * 2.5; const y = (v) => Math.round(h.y - best.d * v);
+  for (let v = q; v < sp * 3.8; v++) if (b[y(v) * w + best.x - 1] || b[y(v) * w + best.x] || b[y(v) * w + best.x + 1]) q = v; else if (v - q > sp * 0.3) break;
+  const v = { x: best.x, y0: best.d > 0 ? y(q) : Math.round(h.y), y1: best.d > 0 ? Math.round(h.y) : y(q), wd: 3, broken: true };
+  if (crossTip(cl, v.x, best.d > 0 ? v.y0 : v.y1, sp)) return;
+  if (best.d > 0) h.up = v; else h.dn = v;
+}
+
 // Plica de cada cabeza: hacia arriba sale del borde derecho y acaba arriba; hacia abajo, del izquierdo y acaba abajo.
-export function attachStems(heads, verts, staves, cl) {
+export function attachStems(heads, verts, staves, cl, bin) {
   const inkC = cl && true ? integral(cl) : null;
   heads.forEach((h) => {
     const sp = staves[h.staff].sp;
@@ -446,6 +584,7 @@ export function attachStems(heads, verts, staves, cl) {
     h.up = up.sort((a, b) => Math.abs(a.y1 - h.y) - Math.abs(b.y1 - h.y))[0] || null;
     h.dn = dn.sort((a, b) => Math.abs(a.y0 - h.y) - Math.abs(b.y0 - h.y))[0] || null;
   });
+  if (cl) heads.forEach((h) => { if (h.kind === 'hueca' && !h.up && !h.dn && h.ring >= 0.88) brokenStem(h, heads, staves, cl, bin); });
   // Dos cabezas en el extremo de la misma plica: es de la que lo toca; la otra, a más de medio espacio, no (en dos
   // voces, la negra de abajo quedaba en la plica de las blancas de arriba).
   heads.forEach((h) => {
@@ -454,7 +593,13 @@ export function attachStems(heads, verts, staves, cl) {
       const v = h[k];
       if (!v) return;
       const end = k === 'up' ? v.y1 : v.y0, d = Math.abs(end - h.y);
-      if (d > sp * 0.6 && heads.some((g) => g !== h && g[k] === v && Math.abs(end - g.y) < d - sp * 0.3)) h[k] = null;
+      const g = d > sp * 0.6 && heads.find((q) => q !== h && q[k] === v && Math.abs(end - q.y) < d - sp * 0.3);
+      if (!g) return;
+      // (dos voces en la misma columna: la de arriba lleva la plica que sube y la de abajo, la que baja, aunque la punta de
+      // esta suba hasta tocar la cabeza de arriba)
+      const other = k === 'up' ? 'dn' : 'up';
+      if (h.kind === 'hueca' && g.kind === 'hueca' && !h[other] && g[other] && Math.abs(g.x - h.x) < sp * 0.5 && (k === 'dn' ? h.y > g.y : h.y < g.y)) { g[k] = null; return; }
+      h[k] = null;
     });
   });
   // La negra de la voz de abajo bajo un acorde de blancas de la de arriba (plica arriba): su plica baja pasa por detrás de
@@ -546,7 +691,8 @@ export function attachStems(heads, verts, staves, cl) {
       for (let y = Math.round(u - sp * 1.4); y < u - 1; y++) { let run = 0; for (let x = Math.round(h.x - sp * 1.3); x <= h.x + sp * 1.3; x++) { if (cl.b[y * cl.w + x]) { if (++run > sp * 0.9) return true; } else run = 0; } }
       return false; 
     };
-    if ((a > 0.2 && !(cl && dot(h.y - sp * 1.05, h.y - sp * 0.62))) || b > 0.2) h.fake = true;
+    const pile = (d) => h.ring >= 0.88 && heads.some((g) => g !== h && g.staff === h.staff && g.kind === 'hueca' && g.ring >= 0.88 && Math.abs(g.x - h.x) < sp * 0.4 && g.step === h.step + 2 * d) && !fakeHole(h, heads, staves, bin || cl); // (otra hueca pegada encima o debajo: un acorde)
+    if ((a > 0.2 && !pile(-1) && !(cl && dot(h.y - sp * 1.05, h.y - sp * 0.62))) || (b > 0.2 && !pile(1))) h.fake = true;
   });
   // Arco del calderón (grueso en el centro): parece una negra sin plica, pero sus puntas bajan a los dos lados y
   // debajo del centro queda blanco hasta el punto.
@@ -1001,7 +1147,7 @@ export function findSmall(cl, cc, staves, heads, verts) {
       for (let y = c.y0; y <= c.y1; y++) { let n = 0; for (let x = c.x0; x <= c.x1; x++) if (cc.lab[y * cl.w + x] === c.id) n++; R.push(n); mx = Math.max(mx, n); }
       let a = 0, z = R.length - 1; while (R[a] < mx * 0.6) a++; while (R[z] < mx * 0.6) z--;
       const ty = c.y0 + (a + z) / 2, th = (z - a + 1) / sp;
-      const h = th > 0.28 && th < 0.7 && heads.find((q) => q.staff === si && cx - q.x > sp * 0.9 && cx - q.x < sp * 1.45 && (q.step % 2 ? Math.abs(ty - q.y) < sp * 0.22 : Math.abs(Math.abs(ty - q.y) - sp * 0.5) < sp * 0.22));
+      const h = th > 0.28 && th < 0.7 && heads.find((q) => q.staff === si && cx - q.x > sp * 0.9 && cx - q.x < sp * (q.kind !== 'hueca' ? 1.45 : 2.1) && (q.step % 2 ? Math.abs(ty - q.y) < sp * 0.22 : Math.abs(Math.abs(ty - q.y) - sp * 0.5) < sp * 0.22));
       if (h && !dots.some((d) => d.head === h)) { dots.push({ staff: si, x: cx, y: ty, head: h }); return; }
     }
     if (wd > 0.18 && wd < 0.6 && ht > 0.18 && ht < 0.6) {
@@ -1090,6 +1236,26 @@ export function groupSystems(cl, staves) {
 
 // Alteraciones (♯ ♮ ♭) delante de las notas: formas altas y estrechas con trazos verticales.
 // Se clasifican por sus trazos y se borran de la imagen para que no parezcan cabezas de nota.
+// Una nota suelta (cabeza y plica, con las líneas borradas) mide lo que un becuadro o un bemol. Se distingue por la forma: la
+// cabeza está en una punta y lo demás es un solo palo fino, a la derecha si sube y a la izquierda si baja (en el bemol, el
+// palo que sube va a la izquierda; el becuadro y el sostenido tienen dos).
+function noteShape(cc, w, c, sp) {
+  const rows = [];
+  for (let y = c.y0; y <= c.y1; y++) { let a = -1, z = -1; for (let x = c.x0; x <= c.x1; x++) if (cc.lab[y * w + x] === c.id) { if (a < 0) a = x; z = x; } rows.push([a, z]); }
+  return [1, -1].some((d) => { // 1: cabeza abajo, plica arriba
+    const R = d > 0 ? rows : rows.slice().reverse(), n = R.length - Math.round(sp * 1.15), P = R.slice(0, Math.max(0, n)).filter((r) => r[0] >= 0), H = R.slice(Math.max(0, n)).filter((r) => r[0] >= 0);
+    if (n < sp * 0.9 || P.length < n * 0.8 || !H.length) return false;
+    const thin = P.filter((r) => r[1] - r[0] + 1 <= sp * 0.35);
+    if (thin.length < P.length * 0.9) return false;
+    const m = thin.map((r) => (r[0] + r[1]) / 2).sort((a, b) => a - b), mid = m[m.length >> 1];
+    if (m[m.length - 1] - m[0] > sp * 0.4) return false;
+    const fat = H.filter((r) => r[1] - r[0] + 1 >= sp * 0.75), x0 = Math.min.apply(null, H.map((r) => r[0])), x1 = Math.max.apply(null, H.map((r) => r[1]));
+    if (fat.length < sp * 0.4 || x1 - x0 + 1 < sp * 0.9) return false;
+    const q = (mid - x0) / (x1 - x0);
+    return d > 0 ? q > 0.65 : q < 0.35;
+  });
+}
+
 export function findAccidentals(cl, cc, staves, headerEnd) {
   const { w, b } = cl, out = [], erase = [];
   cc.comps.forEach((c) => {
@@ -1124,6 +1290,7 @@ export function findAccidentals(cl, cc, staves, headerEnd) {
       if (right > sp * 0.35 && panza > sp * sp * 0.15 && fill < 0.6 && (sp < 30 || fuera > sp * sp * 0.04)) { kind = 'b'; y = c.y1 - sp * 0.45; }
     }
     if (!kind) return;
+    if (noteShape(cc, w, c, sp)) return;
     // El silencio de corchea también tiene una bolita y un palo, pero nada abajo a la izquierda (una alteración de verdad
     // tiene ahí el pie de su trazo izquierdo); y el palo de un bemol va a la izquierda del todo, no en medio.
     const part = (x0, x1, y0, y1) => { let n = 0, m = 0; for (let yy = Math.round(y0); yy <= y1; yy++) for (let x = Math.round(x0); x <= x1; x++) { m++; if (cc.lab[yy * w + x] === c.id) n++; } return n / m; };
