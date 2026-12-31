@@ -260,6 +260,7 @@ export function findVerticals(cl, met) {
   return out.filter((v) => v.xb - v.xa + 1 <= Math.max(met.space * 0.4, 4.5) + (v.y1 - v.y0) * 0.008).map((v) => ({ x: (v.xa + v.xb) / 2, y0: v.y0, y1: v.y1, wd: v.xb - v.xa + 1 }));
 }
 
+
 // Plica suelta (sin nota) con una mancha maciza en su punta, del lado de la cabeza (a la derecha arriba si baja, a la
 // izquierda abajo si sube): es una nota cuya cabeza no se vio. Pasa con dos voces al unísono, donde la segunda cabeza
 // queda medio tapada por la primera, y con las corcheas de cabeza estrecha de algunas ediciones antiguas.
@@ -958,6 +959,13 @@ export function findSmall(cl, cc, staves, heads, verts) {
     return { head, stem };
   };
   const used = (c, sp) => heads.some((h) => Math.abs(h.x - (c.x0 + c.x1) / 2) < sp * 0.8 && Math.abs(h.y - (c.y0 + c.y1) / 2) < sp * 0.8) || verts.some((v) => v.x >= c.x0 - sp * 0.45 && v.x <= c.x1 + sp * 0.45 && v.y0 <= c.y1 + sp * 0.3 && v.y1 >= c.y0 - sp * 0.3); // pegado a una plica: es su corchete, no un silencio
+  // Corchete de una nota, separado de su plica: pegado a su derecha (a menos de 0,9 espacios; un silencio de verdad queda
+  // a 1,4 o más) y entre la punta y la cabeza.
+  const flag = (c, sp) => {
+    const h = heads.find((q) => [q.up, q.dn].some((v, k) => v && c.x0 - v.x > sp * 0.1 && c.x0 - v.x < sp * 0.9 && c.y0 > v.y0 - sp * 0.5 && c.y1 < v.y1 + sp * 0.5 && (k ? c.y0 > q.y + sp * 0.4 : c.y1 < q.y + sp * 0.5)));
+    if (h && !h.beams && h.kind === 'llena' && (c.y1 - c.y0) > sp) h.beams = 1;
+    return !!h;
+  };
   cc.comps.forEach((c) => {
     const cx = (c.x0 + c.x1) / 2, cy = (c.y0 + c.y1) / 2;
     // Hasta 2,6 espacios fuera (puntillos de notas con líneas adicionales); los silencios tienen sus propios límites de altura.
@@ -986,6 +994,16 @@ export function findSmall(cl, cc, staves, heads, verts) {
         if (h) { dots.push({ staff: si, x: cx, y: ty, head: h }); return; }
       }
     }
+    // Puntillo gordo o con un trozo de línea colgando: se mide su parte ancha y tiene que estar justo donde va el de esa
+    // nota (en su espacio, o en el de arriba o abajo si la nota está en una línea) y a su distancia.
+    if (wd > 0.4 && wd < 0.72 && ht > 0.4 && ht < 1.06 && (wd >= 0.6 || ht >= 0.6) && fill > 0.42 && c.n > sp * sp * 0.13) {
+      const R = []; let mx = 0;
+      for (let y = c.y0; y <= c.y1; y++) { let n = 0; for (let x = c.x0; x <= c.x1; x++) if (cc.lab[y * cl.w + x] === c.id) n++; R.push(n); mx = Math.max(mx, n); }
+      let a = 0, z = R.length - 1; while (R[a] < mx * 0.6) a++; while (R[z] < mx * 0.6) z--;
+      const ty = c.y0 + (a + z) / 2, th = (z - a + 1) / sp;
+      const h = th > 0.28 && th < 0.7 && heads.find((q) => q.staff === si && cx - q.x > sp * 0.9 && cx - q.x < sp * 1.45 && (q.step % 2 ? Math.abs(ty - q.y) < sp * 0.22 : Math.abs(Math.abs(ty - q.y) - sp * 0.5) < sp * 0.22));
+      if (h && !dots.some((d) => d.head === h)) { dots.push({ staff: si, x: cx, y: ty, head: h }); return; }
+    }
     if (wd > 0.18 && wd < 0.6 && ht > 0.18 && ht < 0.6) {
       return; // resto de línea u otra mota
     }
@@ -997,12 +1015,14 @@ export function findSmall(cl, cc, staves, heads, verts) {
       !on[0].up && !on[0].dn && on[0].y < cy && !verts.some((v) => v.x >= c.x0 && v.x <= c.x1 && v.y0 <= c.y1 && v.y1 >= c.y0)) {
       on[0].rest = true; rests.push({ staff: si, x: c.x0, y: cy, kind: 0.5 }); return;
     }
-    if (used(c, sp) || c.n < sp * sp * 0.15) return;
+    if (used(c, sp) || c.n < sp * sp * 0.15 || (flag(c, sp))) return;
     // Silencio de redonda o de blanca: bloque macizo bajo/sobre la línea del centro.
     // (algo más alto si es un rectángulo macizo: con un trozo de la línea de la que cuelga llega a 0,8; una cabeza es un óvalo)
     if (wd > 0.7 && wd < 1.7 && ht > 0.25 && (ht < 0.75 || (ht < 0.95 && fill > 0.85)) && fill > 0.65 && step > 0.5 && step < 7.5) {
       // El de redonda cuelga de una línea; el de blanca se apoya en ella (en dos voces van más arriba o más abajo).
       const t0 = (c.y0 - s.lineY(0, cx)) / (sp / 2), t1 = (c.y1 - s.lineY(0, cx)) / (sp / 2), off = (v) => Math.abs(v / 2 - Math.round(v / 2)) * 2;
+      // (un trozo de línea temblorosa que no se borró: fino y con la línea por el medio, no colgando ni apoyado)
+      if (ht < 0.5 && off(step) < 0.25) return;
       const kind = off(t1) + 0.3 < off(t0) ? 2 : off(t0) + 0.3 < off(t1) ? 'W' : step < 3.2 ? 'W' : 2;
       rests.push({ staff: si, x: c.x0, y: cy, kind });
       return;
@@ -1104,6 +1124,12 @@ export function findAccidentals(cl, cc, staves, headerEnd) {
       if (right > sp * 0.35 && panza > sp * sp * 0.15 && fill < 0.6 && (sp < 30 || fuera > sp * sp * 0.04)) { kind = 'b'; y = c.y1 - sp * 0.45; }
     }
     if (!kind) return;
+    // El silencio de corchea también tiene una bolita y un palo, pero nada abajo a la izquierda (una alteración de verdad
+    // tiene ahí el pie de su trazo izquierdo); y el palo de un bemol va a la izquierda del todo, no en medio.
+    const part = (x0, x1, y0, y1) => { let n = 0, m = 0; for (let yy = Math.round(y0); yy <= y1; yy++) for (let x = Math.round(x0); x <= x1; x++) { m++; if (cc.lab[yy * w + x] === c.id) n++; } return n / m; };
+    const st0 = (cy - s.lineY(0, cx)) / (sp / 2), mx = (c.x0 + c.x1) / 2;
+    if (ht < 2.5 && st0 > 1 && st0 < 7 && part(c.x0, mx, cy, c.y1) < 0.2 && part(c.x0, mx, c.y0, cy) > 0.4 && part(mx, c.x1, cy, c.y1) > 0.28) { erase.push(c); return; } // (se borra igual: que no parezca una cabeza)
+    if (kind === 'b' && strokes[0].x - c.x0 > sp * 0.3) { erase.push(c); return; }
     out.push({ staff: si, x: c.x0, x1: c.x1, y, kind });
     erase.push(c); c.acc = { y, staff: si }; // (para que luego no se tome por un silencio)
   });

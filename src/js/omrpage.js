@@ -35,8 +35,13 @@ export function analysePage(img, keep) {
     // (más de 3 espacios: el 4 con el 3 tocándose en la línea del medio llega a 2,5; la plica de un acorde, a 3,5 o más.
     // Solo con buena resolución: en una copia de poca, las dos cifras se funden en un trazo tan largo y fino como una plica)
     const tall = (g) => { if (sp < 30) return false; for (let x = g.x0; x <= g.x1; x++) { let run = 0; for (let y = g.y0; y <= g.y1; y++) { if (cl.b[y * cl.w + x]) { if (++run > sp * 3) return true; } else run = 0; } } return false; };
-    const digits = groups.filter((g) => { const t = top((g.x0 + g.x1) / 2), wd = (g.x1 - g.x0 + 1) / sp; return wd > 0.9 && wd < 2.2 && Math.abs(g.y0 - t) < sp * 0.45 && Math.abs(g.y1 - (t + sp * 4)) < sp * 0.45 && (sp < 30 || (g.y1 - g.y0) / sp >= 3.6) && !tall(g) && !stemmy(g) && !accLike(g); })[0]; // (un silencio de negra justo tras la armadura mide unos 3,4 espacios; las cifras, 4 o más; con poca resolución no se mira)
-    if (digits) return digits;
+    // (sin contar las motas que quedan de las líneas del pentagrama: junto a un bemol de la armadura lo hacían parecer tan
+    // alto como las dos cifras; y las cifras partidas de arriba abajo por una rendija, juntas)
+    const solid = groups.map((g) => { const P = g.parts.filter((c) => c.n > sp * sp * 0.12); return P.length ? { x0: Math.min.apply(null, P.map((c) => c.x0)), x1: Math.max.apply(null, P.map((c) => c.x1)), y0: Math.min.apply(null, P.map((c) => c.y0)), y1: Math.max.apply(null, P.map((c) => c.y1)), parts: P } : null; }).filter(Boolean);
+    for (let i = solid.length - 1; i > 0; i--) { const f = solid[i - 1], g = solid[i], full = (q) => { const t = top((q.x0 + q.x1) / 2); return Math.abs(q.y0 - t) < sp * 0.45 && Math.abs(q.y1 - (t + sp * 4)) < sp * 0.45 && q.x1 - q.x0 < sp * 1.1; }; if (g.x0 - f.x1 < sp * 0.2 && g.x1 - f.x0 < sp * 2.1 && full(f) && full(g)) solid.splice(i - 1, 2, { x0: f.x0, x1: g.x1, y0: Math.min(f.y0, g.y0), y1: Math.max(f.y1, g.y1), parts: f.parts.concat(g.parts) }); }
+    const isDigits = (g) => { const t = top((g.x0 + g.x1) / 2), wd = (g.x1 - g.x0 + 1) / sp; return wd > 0.9 && wd < 2.2 && Math.abs(g.y0 - t) < sp * 0.45 && Math.abs(g.y1 - (t + sp * 4)) < sp * 0.45 && (sp < 30 || (g.y1 - g.y0) / sp >= 3.6) && !tall(g) && !stemmy(g) && !accLike(g); }; // (un silencio de negra justo tras la armadura mide unos 3,4 espacios; las cifras, 4 o más; con poca resolución no se mira)
+    const digits = solid.filter(isDigits)[0], plain = groups.filter(isDigits)[0];
+    if (digits) { digits.weak = !plain || Math.abs(plain.x0 - digits.x0) > sp * 0.5; return digits; }
     // «C» (4/4) o «¢» (2/2): una forma entre la segunda y la cuarta línea (la ¢ con su raya, más alta), justo después
     // de la armadura; si no, la «C» se leía como una redonda y todo iba un compás desplazado.
     // (al borrar las líneas la «C» puede quedar en dos trozos: se prueban también dos seguidos muy juntos; los
@@ -69,6 +74,9 @@ export function analysePage(img, keep) {
     const fi = from(i), h = staffHeader2(cl, fi, null, st[i - 1], st[i + 1], cc);
     return Object.assign({ clef: h.clef, none: h.dbg.ce - h.dbg.cs < s.sp * 0.5 || (fi !== s && h.clef === 'C'), sx: fi.x0, h }, head(s, h, timeSig(s, h.dbg.ce)));
   });
+  // Cifras vistas solo al quitar las motas o al juntar dos mitades: valen si el pentagrama de al lado también las tiene ahí.
+  const lone = hdr.map((H, i) => H.tsBox && H.tsBox.weak && ![hdr[i - 1], hdr[i + 1]].some((N) => N && N.tsBox && Math.abs(N.tsBox.x0 - H.tsBox.x0) < st[i].sp * 1.5));
+  hdr.forEach((H, i) => { if (lone[i]) Object.assign(H, head(st[i], H.h, null)); });
   // El compás va a la misma altura en todos los pentagramas de un sistema: si el de al lado lo tiene más a la derecha
   // (una «C» tras la armadura) y en este se tomó por compás un trozo de la clave, o no se encontró, se busca allí.
   hdr.forEach((H, i) => {
@@ -105,9 +113,15 @@ export function analysePage(img, keep) {
     const runTo = (x, y, d) => { while (cl.b[y * cl.w + x]) y += d; return y; };
     const col = (x) => { for (let y = y0; y <= y1; y++) if (!cl.b[y * cl.w + x]) return false; return h.y - runTo(x, y0, -1) >= sp * 0.8 || runTo(x, y1, 1) - h.y >= sp * 0.8; };
     const side = (sg) => { for (let d = Math.round(sp * 0.25); d <= Math.round(sp * 0.95); d++) if (col(Math.round(h.x + sg * d))) return true; return false; };
-    return side(-1) && side(1);
+    if (side(-1) && side(1)) return true;
+    // Entre la barra gruesa y la fina de una repetición, con mellas en una copia mala: las dos cruzan el pentagrama entero.
+    const s = st[h.staff], a = Math.round(s.lineY(0, h.x)), z = Math.round(s.lineY(4, h.x));
+    const whole = (sg) => { for (let d = Math.round(sp * 0.25); d <= Math.round(sp * 0.95); d++) { let n = 0; for (let y = a; y <= z; y++) if (bin.b[y * bin.w + Math.round(h.x + sg * d)]) n++; if (n > (z - a) * 0.93) return true; } return false; };
+    return whole(-1) && whole(1);
   };
   heads = heads.filter((h) => !boxed(h));
+  // «Blanca» entre la plica de una negra y su corchete: el hueco que encierran. A la derecha de la plica y lejos de la cabeza.
+  heads = heads.filter((h) => h.kind !== 'hueca' || !heads.some((o) => { const sp = st[h.staff].sp, v = o.dn && (!h.dn || h.dn === o.dn) && h.y > o.y ? o.dn : o.up && (!h.up || h.up === o.up) && h.y < o.y ? o.up : null; return v && o !== h && o.staff === h.staff && o.kind === 'llena' && h.x - v.x > sp * 0.05 && h.x - v.x < sp && Math.abs(h.y - o.y) > sp * 0.8 && h.y > v.y0 - sp * 0.3 && h.y < v.y1 + sp * 0.3; }));
   // Cabeza dentro de la caja de una alteración ya leída: es el hueco del sostenido o del becuadro visto en la imagen con
   // líneas (las blancas de trazo fino se buscan allí, y ahí la alteración no se ha borrado). La nota va siempre a su derecha.
   heads = heads.filter((h) => !accs.some((a) => a.staff === h.staff && h.x >= a.x - 1 && h.x <= a.x1 + 1 && Math.abs(h.y - a.y) < st[h.staff].sp * 1.3));
