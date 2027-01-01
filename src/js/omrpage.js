@@ -1,6 +1,6 @@
 // Convierte lo que ve el lector óptico en la estructura de página del lector digital (music.js),
 // con los pentagramas «enderezados»: cada símbolo se mide respecto a las líneas de su pentagrama en su columna.
-import { inkOf, removeStaffLines, findVerticals, joinPieces, orphanStems, brokenHalves, findHeads, attachStems, countBeams, components, staffHeader2, keyByPattern, findSmall, groupSystems, groupSystems2, findAccidentals, findArcs, findTies, readTimeBottom, clefTemplate, findClefChanges } from './omr.js';
+import { inkOf, removeStaffLines, findVerticals, joinPieces, orphanStems, brokenHalves, brokenBars, findHeads, attachStems, countBeams, components, staffHeader2, keyByPattern, findSmall, groupSystems, groupSystems2, findAccidentals, findArcs, findTies, readTimeBottom, clefTemplate, findClefChanges } from './omr.js';
 
 const KEYPOS = { G: { s: [0, 3, -1, 2, 5, 1, 4], f: [4, 1, 5, 2, 6, 3, 7] }, F: { s: [2, 5, 1, 4, 7, 3, 6], f: [6, 3, 7, 4, 8, 5, 9] }, C: { s: [1, 4, 0, 3, 6, 2, 5], f: [5, 2, 6, 3, 7, 4, 8] } };
 const CLEFC = { G: 0x26, F: 0x3F, C: 0x42, G8: 0x56 };
@@ -101,12 +101,45 @@ export function analysePage(img, keep) {
   let heads = attachStems(findHeads(cl, met, st, bin), verts, st, cl, bin);
   verts = joinPieces(verts, heads, met); // (barras de fotocopia a trozos: una línea)
   heads = orphanStems(heads, verts, st, bin); // (plica sin nota con la cabeza medio tapada o estrecha)
-  heads = brokenHalves(heads, verts, st, bin, cl, met);
+  // Líneas adicionales: todas las que hay entre el pentagrama y la nota (una sola no basta: la de otra nota de la columna).
+  const ledger = (h) => {
+    if (h.raya) return true; // (ya vista al corregir el grado)
+    const s = st[h.staff], sp = s.sp, n = h.step < 0 ? Math.floor(-h.step / 2) : Math.floor((h.step - 8) / 2);
+    for (let k = 1; k <= Math.max(1, n); k++) {
+      const y = Math.round(h.step < 0 ? s.lineY(0, h.x) - sp * k : s.lineY(4, h.x) + sp * k);
+      let m = 0, tot = 0;
+      for (let x = Math.round(h.x - sp * 0.8); x <= Math.round(h.x + sp * 0.8); x++) { tot++; for (let d = -2; d <= 2; d++) if (bin.b[(y + d) * bin.w + x]) { m++; break; } }
+      // (en una copia torcida o un original hecho a mano la rayita se desvía algo más: vale si es una raya seguida que asoma
+      // a los dos lados de la cabeza)
+      const slim = (x, y) => { x = Math.round(x); let n = 0; for (let k = -Math.round(sp * 0.5); k <= sp * 0.5; k++) if (bin.b[(y + k) * bin.w + x]) n++; return n <= sp * 0.36; }; // (fina: no una barra de corchea)
+      const stray = () => { const x0 = Math.round(h.x - sp * 1.1), x1 = Math.round(h.x + sp * 1.1), D = Math.round(sp * 0.38); for (let d = -D; d <= D; d++) { let r = 0; for (let x = x0; x <= x1; x++) { r = bin.b[(y + d) * bin.w + x] || bin.b[(y + d + 1) * bin.w + x] ? r + 1 : 0; if (r >= sp * 1.5) { if (slim(x0 + sp * 0.2, y + d) && slim(x1 - sp * 0.2, y + d)) return true; break; } } } return false; };
+      if (m / tot <= 0.75) { if ((h.up || h.dn) && stray()) continue; return false; }
+      // (y es una raya: en alguna fila, tinta seguida de lado a lado de la cabeza; una línea de letra llena la franja a
+      // trozos, pero no seguida)
+      let run = 0;
+      for (let d = -2; d <= 2 && run < sp * 1.3; d++) { let r = 0; for (let x = Math.round(h.x - sp * 0.8); x <= Math.round(h.x + sp * 0.8); x++) { r = bin.b[(y + d) * bin.w + x] ? r + 1 : 0; run = Math.max(run, r); } }
+      if (run < sp * 1.3 && h.kind === 'hueca' && !h.up && !h.dn) return false; // (solo a la «redonda» suelta, que es lo que parece una letra; las de plica, con la línea a trozos de un escaneo, valen)
+    }
+    return true;
+  };
+  heads = brokenHalves(heads, verts, st, bin, cl, met, (h) => (h.step > -2 && h.step < 10) || ledger(h));
+  // Dos voces en la misma columna: la plica que baja de la de arriba y acaba en la de abajo (que ya tiene la suya) es el borde
+  // de esa cabeza, no una plica. Y al revés.
+  heads.forEach((h) => {
+    if (!h.up || !h.dn) return;
+    const sp = st[h.staff].sp, own = (k, d) => heads.some((o) => o !== h && o.staff === h.staff && o[k] && o[k] !== h[k] && Math.abs(o.x - h.x) < sp * 0.6 && (o.y - h.y) * d > sp * 0.6 && ((d > 0 ? h[k].y1 : h[k].y0) - o.y) * d > -sp * 0.5 && ((d > 0 ? o[k].y1 - h[k].y1 : h[k].y0 - o[k].y0)) > sp * 0.5);
+    if (own('dn', 1)) h.dn = null; else if (own('up', -1)) h.up = null;
+  });
   // «Redonda» encerrada entre dos rayas verticales largas (las dos barras de una doble barra o de un signo de repetición,
   // o una barra de compás y la plica de la nota de al lado): es el hueco blanco entre ellas y las líneas del pentagrama,
   // no una nota. A una redonda de verdad no la atraviesa ninguna raya por los lados.
   const boxed = (h) => {
-    if (h.kind !== 'hueca' || h.up || h.dn) return false;
+    if (h.kind !== 'hueca') return false;
+    // Pegada a la barra gruesa del final o de una repetición: un hueco entre ella y la fina, con plica o sin ella.
+    { const s = st[h.staff], a = Math.round(s.lineY(0, h.x)), z = Math.round(s.lineY(4, h.x)); let run = 0;
+      for (let d = -Math.round(s.sp); d <= s.sp; d++) { let n = 0; const x = Math.round(h.x + d); for (let y = a; y <= z; y++) if (bin.b[y * bin.w + x]) n++; run = n > (z - a) * 0.93 ? run + 1 : 0; if (run >= s.sp * (x > s.x1 - s.sp ? 0.25 : 0.42)) return true; } // (al final del pentagrama, ahí ya no cabe una nota, basta con que sea algo gruesa)
+    }
+    if (h.up || h.dn) return false;
     // (en la imagen sin líneas: alguna columna a cada lado con tinta seguida de 0,55 espacios por encima a 0,55 por debajo;
     // la barra gruesa no está entre las verticales, se descarta por ancha)
     const sp = st[h.staff].sp, y0 = Math.round(h.y - sp * 0.55), y1 = Math.round(h.y + sp * 0.55); // (la barra acaba en la línea de abajo: con una «redonda» en el último espacio no pasa de ahí)
@@ -150,26 +183,6 @@ export function analysePage(img, keep) {
   hdr.forEach((hd) => { delete hd.cand; });
   const heads0 = keep ? heads.slice() : null;
   heads = heads.filter((h) => h.x > hdr[h.staff].end + st[h.staff].sp * 0.3 && !inClef(h));
-  // Líneas adicionales: todas las que hay entre el pentagrama y la nota (una sola no basta: la de otra nota de la columna).
-  const ledger = (h) => {
-    const s = st[h.staff], sp = s.sp, n = h.step < 0 ? Math.floor(-h.step / 2) : Math.floor((h.step - 8) / 2);
-    for (let k = 1; k <= Math.max(1, n); k++) {
-      const y = Math.round(h.step < 0 ? s.lineY(0, h.x) - sp * k : s.lineY(4, h.x) + sp * k);
-      let m = 0, tot = 0;
-      for (let x = Math.round(h.x - sp * 0.8); x <= Math.round(h.x + sp * 0.8); x++) { tot++; for (let d = -2; d <= 2; d++) if (bin.b[(y + d) * bin.w + x]) { m++; break; } }
-      // (en una copia torcida o un original hecho a mano la rayita se desvía algo más: vale si es una raya seguida que asoma
-      // a los dos lados de la cabeza)
-      const slim = (x, y) => { x = Math.round(x); let n = 0; for (let k = -Math.round(sp * 0.5); k <= sp * 0.5; k++) if (bin.b[(y + k) * bin.w + x]) n++; return n <= sp * 0.36; }; // (fina: no una barra de corchea)
-      const stray = () => { const x0 = Math.round(h.x - sp * 1.1), x1 = Math.round(h.x + sp * 1.1), D = Math.round(sp * 0.38); for (let d = -D; d <= D; d++) { let r = 0; for (let x = x0; x <= x1; x++) { r = bin.b[(y + d) * bin.w + x] || bin.b[(y + d + 1) * bin.w + x] ? r + 1 : 0; if (r >= sp * 1.5) { if (slim(x0 + sp * 0.2, y + d) && slim(x1 - sp * 0.2, y + d)) return true; break; } } } return false; };
-      if (m / tot <= 0.75) { if ((h.up || h.dn) && stray()) continue; return false; }
-      // (y es una raya: en alguna fila, tinta seguida de lado a lado de la cabeza; una línea de letra llena la franja a
-      // trozos, pero no seguida)
-      let run = 0;
-      for (let d = -2; d <= 2 && run < sp * 1.3; d++) { let r = 0; for (let x = Math.round(h.x - sp * 0.8); x <= Math.round(h.x + sp * 0.8); x++) { r = bin.b[(y + d) * bin.w + x] ? r + 1 : 0; run = Math.max(run, r); } }
-      if (run < sp * 1.3 && h.kind === 'hueca' && !h.up && !h.dn) return false; // (solo a la «redonda» suelta, que es lo que parece una letra; las de plica, con la línea a trozos de un escaneo, valen)
-    }
-    return true;
-  };
   // Originales hechos a mano o a máquina: las rayitas de fuera no guardan la distancia del pentagrama y la nota se leía un
   // grado más allá. Manda la rayita que se ve: si la cruza por el centro, la nota va en ella; si la toca por el borde, al lado.
   heads.forEach((h) => {
@@ -178,7 +191,7 @@ export function analysePage(img, keep) {
     // Alto real de la cabeza en su columna (con la rayita borrada queda igual: solo importan los bordes de arriba y abajo).
     let a = 1e9, z = -1;
     for (let y = Math.round(Y - sp * 0.8); y <= Y + sp * 0.8; y++) { let n = 0; for (let d = -2; d <= 2; d++) if (at(X + d, y)) n++; if (n >= 3) { a = Math.min(a, y); z = Math.max(z, y); } }
-    if ((z - a) / sp < 0.65 || (z - a) / sp > 1.15) return;
+    if ((z - a) / sp < 0.65 || (z - a) / sp > 1.25) return;
     const c = (a + z) / 2, L = [];
     for (let y = Math.round(c - sp * 0.75); y <= c + sp * 0.75; y++) {
       const on = (x) => at(x, y) || at(x, y + 1) || at(x, y + 2);
@@ -192,6 +205,7 @@ export function analysePage(img, keep) {
     if (add === null) return;
     const step = (h.step < 0 ? 0 : 8) + 2 * k + add;
     if (Math.abs(step - h.step) !== 1) return;
+    if (Math.abs(k) === 1) h.raya = true;
     h.step = step; h.y = s.lineY(0, h.x) + step * sp / 2;
   });
   heads = heads.filter((h) => (h.step > -2 && h.step < 10) || ledger(h));
@@ -200,7 +214,7 @@ export function analysePage(img, keep) {
   const tipY = (h, v, up) => { const tip = up ? v.y0 : v.y1, ys = heads.filter((o) => o.up === v || o.dn === v || (o.staff === h.staff && !o.up && !o.dn && Math.abs(o.x - h.x) < st[h.staff].sp * 0.6 && (up ? o.y < h.y && o.y > tip : o.y > h.y && o.y < tip))).map((o) => o.y); return ys.length ? (up ? Math.min(...ys) : Math.max(...ys)) : h.y; };
   heads.forEach((h) => { h.beams = countBeams(cl, h, st[h.staff].sp, bin, st[h.staff], met.line, false, h.up || h.dn ? tipY(h, h.up || h.dn, !!h.up) : h.y); if (h.up && h.dn) h.beamsDn = countBeams(cl, h, st[h.staff].sp, bin, st[h.staff], met.line, true); });
   const sm = findSmall(cl, cc, st, heads, verts), inMusic = (o) => o.x > hdr[o.staff].end + st[o.staff].sp * 0.2 && !inClef(o); // nada antes de clave, armadura y compás
-  heads = heads.filter((h) => !h.rest); // (bolitas de silencios de corchea, no notas)
+  heads = heads.filter((h) => !h.rest && inMusic(h)); // (bolitas de silencios de corchea, no notas; ni un bemol de la armadura visto como nota)
   // Un «silencio» en la columna de un acorde, entre sus cabezas, o pegado a una blanca o redonda, es una cabeza mal
   // leída (pasa con la del medio de un acorde).
   const inChord = (r) => { const s = st[r.staff], col = heads.filter((h) => h.staff === r.staff && !h.fake && Math.abs(h.x - r.x) < s.sp * 1.2); if (col.some((h) => h.kind === 'hueca' && Math.abs(h.x - r.x) < s.sp * 0.8 && Math.abs(h.y - r.y) < s.sp * 2)) return true; if (col.length < 2) return false; const ys = col.map((h) => h.y); return r.y > Math.min.apply(null, ys) - s.sp * 0.3 && r.y < Math.max.apply(null, ys) + s.sp * 0.3; };
@@ -294,6 +308,7 @@ export function analysePage(img, keep) {
       if (m <= c.x0 + 1 && ca !== null && cb !== null && Math.min(ca, cb) >= m + sp * 0.1 && e0 !== null && e1 !== null && Math.min(e0, e1) >= c.x0 + sp * 0.2 && c.x1 - c.x0 >= sp * 0.4) piano.push(i, i + 1);
     }
   });
+  { const q = brokenBars(groups0, verts, heads, st, bin); verts = q.verts; heads = q.heads; dots = dots.filter((d) => !d.head || heads.indexOf(d.head) >= 0); }
   // Piano sin llave reconocida (o con corchete recto): los dos pentagramas de abajo de un sistema de 3 o más, si sus
   // barras de compás cruzan el hueco entre los dos y las del resto del sistema no (en el coro, entre pentagramas va la letra).
   const isStem = (v) => heads.some((h) => h.up === v || h.dn === v);
@@ -370,11 +385,14 @@ export function buildPage(A, keyVote, flips, sysSize) {
     const i = h.staff, sp = st[i].sp, v = upOf(h) || dnOf(h);
     let gx = h.x - sp * 0.62;
     if (h.up) gx = h.up.x - sp * 1.33; else if (h.dn) gx = h.dn.x;
-    h.id = i + ':' + Math.round(h.x / 4) + ':' + h.step;
-    const hollow = h.kind !== 'llena' || (flips && flips.has(h.id));
-    G(!hollow ? 0xCF : v ? 0xFA : 0x77, gx, vy(i, h.x, h.y), i, sp * 1.25);
-    if (v && !stemOf.has(v)) stemOf.set(v, { i, beams: h.beams || 0, up: !!h.up });
-    else if (v) stemOf.get(v).beams = Math.max(stemOf.get(v).beams, h.beams || 0);
+    h.id = (A.pg || 0) + ':' + i + ':' + Math.round(h.x / 4) + ':' + h.step;
+    const hollow = flips && flips.has('n' + h.id) ? false : h.kind !== 'llena' || (flips && flips.has(h.id));
+    const mark = (m) => flips && flips.has(m + h.id), nb = mark('f') ? 0 : h.beams || 0; // (correcciones por el compás: fixByMeter en omrscore.js)
+    h.gx = gx; h.gy = vy(i, h.x, h.y);
+    G(!hollow ? 0xCF : v || mark('w') ? 0xFA : 0x77, gx, h.gy, i, sp * 1.25);
+    if (mark('+')) G(0x2E, gx + sp * 2, h.gy, i, sp * 0.4);
+    if (v && !stemOf.has(v)) stemOf.set(v, { i, beams: nb, up: !!h.up });
+    else if (v) stemOf.get(v).beams = Math.max(stemOf.get(v).beams, nb);
     if (h.up && h.dn && !stemOf.has(dnOf(h))) stemOf.set(dnOf(h), { i, beams: h.beamsDn || 0, up: false });
   });
   [].concat(...verts.map((v) => (split.has(v) ? [split.get(v).up, split.get(v).dn] : [v]))).forEach((v) => {
@@ -391,9 +409,9 @@ export function buildPage(A, keyVote, flips, sysSize) {
   });
   const AC = { '#': 0x23, b: 0x62, n: 0x6E };
   accs.forEach((a) => G(AC[a.kind], a.x, vy(a.staff, a.x, a.y), a.staff, (a.x1 - a.x) || st[a.staff].sp * 0.6));
-  dots.forEach((d) => G(0x2E, d.x, vy(d.staff, d.x, d.y), d.staff, st[d.staff].sp * 0.4));
+  dots.forEach((d) => flips && d.head && flips.has('d' + d.head.id) ? null : G(0x2E, d.x, vy(d.staff, d.x, d.y), d.staff, st[d.staff].sp * 0.4));
   const RC = { W: 0xB7, 2: 0xEE, 1: 0xCE, 0.5: 0xE4 };
-  rests.forEach((r) => G(RC[r.kind], r.x, vy(r.staff, r.x, r.y), r.staff));
+  rests.forEach((r) => { const q = flips && flips.has('q' + (A.pg || 0) + ':' + r.staff + ':' + Math.round(r.x)); G(RC[q ? 1 : r.kind], r.x, q ? V0[r.staff] - st[r.staff].sp * 2 : vy(r.staff, r.x, r.y), r.staff); });
   // Clave y armadura (la votada en su sistema y los de al lado; o una para todos).
   st.forEach((s, i) => {
     const sp = s.sp, cx = s.x0 + sp * 0.5, h = hdr[i], key = Array.isArray(keyVote) ? keyVote[i] || 0 : keyVote || 0;
@@ -426,5 +444,5 @@ export function buildPage(A, keyVote, flips, sysSize) {
   const systems = groups.map((g) => g.map((i) => vst[i]));
   const votes = {};
   hdr.forEach((h) => { votes[h.key.key] = (votes[h.key.key] || 0) + h.key.score; });
-  return { st, V0, heads, verts, tsMid: A.tsMid, page: { box: pageBox(A), staves: vst, systems, glyphs, V, beams, arcs: (A.arcs || []).map((a) => ({ x0: a.x0, x1: a.x1, y: vy(a.staff, (a.x0 + a.x1) / 2, a.y) })), texts: [], hl: [] }, info: { accs: accs.length, staves: st.length, heads: heads.length, rests: rests.length, dots: dots.length, clefs: hdr.map((h) => h.clef).join(' '), votes, systems: systems.map((s) => s.length).join('+') } };
+  return { st, V0, heads, verts, dots, tsMid: A.tsMid, page: { box: pageBox(A), staves: vst, systems, glyphs, V, beams, arcs: (A.arcs || []).map((a) => ({ x0: a.x0, x1: a.x1, y: vy(a.staff, (a.x0 + a.x1) / 2, a.y) })), texts: [], hl: [] }, info: { accs: accs.length, staves: st.length, heads: heads.length, rests: rests.length, dots: dots.length, clefs: hdr.map((h) => h.clef).join(' '), votes, systems: systems.map((s) => s.length).join('+') } };
 }

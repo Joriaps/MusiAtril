@@ -126,6 +126,42 @@ function fixByRhythm(res, r, full0) {
 }
 
 
+// Lo que no puede ser por el compás, como lo ve un músico (marcas para buildPage, con el id de la cabeza):
+// w: redonda en un compás de menos de cuatro negras (3/4, 6/8, 2/4): es una blanca a la que no se le vio la plica.
+// f: corchea suelta cuando al compás le falta justo media negra: era una negra (una letra tocaba la punta de la plica).
+// q: silencio de corchea en ese mismo caso: era de negra, partido al borrar las líneas.
+// n: blanca con el centro casi lleno cuando el compás se pasa justo una negra: era negra (fotocopia con una mota blanca).
+// d: puntillo mucho más pequeño que los de la página que hace que el compás se pase justo lo que vale: era una mota.
+// +: una blanca sola en un compás de tres negras: lleva puntillo aunque no se vea.
+function fixByMeter(res, r, fullOf) {
+  const out = new Set();
+  res.forEach((R, pi) => {
+    const area = (R.dots || []).map((d) => d.n).filter(Boolean).sort((a, b) => a - b), small = area.length >= 6 ? area[area.length >> 1] * 0.65 : 0;
+    R.st.forEach((s, i) => {
+      const full = fullOf(pi, i), sp = s.sp;
+      const mine = R.heads.filter((h) => h.staff === i && h.gx !== undefined);
+      if (full < 4) mine.forEach((h) => { if (h.kind === 'hueca' && !h.up && !h.dn) out.add('w' + h.id); });
+      const bars = R.verts.filter((v) => Math.abs(v.y0 - s.lineY(0, v.x)) < sp * 0.6 && Math.abs(v.y1 - s.lineY(4, v.x)) < sp * 0.6 && !R.heads.some((h) => h.up === v || h.dn === v)).map((v) => v.x).sort((a, b) => a - b);
+      const barOf = (x) => bars.filter((b) => b < x).length, tsFrom = Math.min(...(R.tsMid || []).filter((t) => t.staff === i).map((t) => barOf(t.x0)));
+      Object.keys(r.voices).filter((id) => !/p$/.test(id)).forEach((id) => {
+        const B = {}, headOf = (n) => mine.find((h) => Math.abs(h.gx - n.x) < 1 && Math.abs(h.gy - n.y) < 1);
+        [].concat(...r.voices[id].map((n) => (n.cont && n.cont.length ? [Object.assign({}, n, { dur: n.dur - n.cont.reduce((a, c) => a + c.dur, 0), cont: null })].concat(n.cont) : [n]))).forEach((n) => { if (n.pg !== pi || n.y > R.V0[i] + sp * 6 || n.y < R.V0[i] - sp * 10) return; const b = barOf(n.x); (B[b] = B[b] || []).push(n); });
+        Object.keys(B).forEach((b) => {
+          if (+b >= tsFrom) return;
+          // (una nota ligada lleva dentro las que siguen: aquí cuenta cada una en su compás)
+          const L = B[b].filter((n, k, a) => !k || Math.abs(n.t - a[k - 1].t) > 0.001), diff = L.reduce((a, n) => a + n.dur, 0) - full, eq = (a, c) => Math.abs(a - c) < 0.01;
+          // (tras una negra, la corchea suelta será buena y lo que falta, el puntillo de la negra: no se toca)
+          if (eq(diff, -0.5)) { const c = L.filter((n) => eq(n.dur, 0.5)), h = c.length === 1 && !c[0].rest && headOf(c[0]), pv = h && L[L.indexOf(c[0]) - 1], hint = pv && !pv.rest && eq(pv.dur, 1); if (h) { if (!hint) mine.filter((o) => o === h || ((h.up || h.dn) && (o.up || o.dn) === (h.up || h.dn))).forEach((o) => out.add('f' + o.id)); } else if (c.length === 1 && c[0].rest) out.add('q' + pi + ':' + i + ':' + Math.round(c[0].x)); }
+          if (eq(diff, 1)) { const c = L.filter((n) => !n.rest && eq(n.dur, 2)).map(headOf).filter((h) => h && h.kind === 'hueca' && (h.up || h.dn) && h.inner > 0.6).sort((a, c2) => c2.inner - a.inner); if (c.length) { out.add('n' + c[0].id); return; } }
+          if (diff > 0.2) { const c = L.filter((n) => !n.rest && (eq(n.dur, 3) || eq(n.dur, 1.5) || eq(n.dur, 0.75))); if (c.length === 1 && eq(c[0].dur / 3, diff)) { const h = headOf(c[0]), D = h && R.dots.filter((d) => d.head === h); if (D && D.length && D.every((d) => d.n < small)) out.add('d' + h.id); } }
+          if (eq(full, 3) && L.length === 1 && !L[0].rest && eq(L[0].dur, 2)) { const h = headOf(L[0]); if (h) out.add('+' + h.id); }
+        });
+      });
+    });
+  });
+  return out;
+}
+
 // De las páginas ya analizadas a la partitura: armadura votada, tamaño de sistema, compás por el ritmo y blancas corregidas.
 export const BLANK = { w: 8, h: 8, g: new Uint8Array(64).fill(255) };
 const top = (o, cmp) => Object.keys(o).sort(cmp)[0];
@@ -260,6 +296,7 @@ const meterOfBar = (q) => (q === 1.5 ? [3, 8] : q % 1 ? [Math.round(q * 2), 8] :
 
 export function scoreFromAnalyses(As0) {
   const As = musicPages(As0), pat = bySystemPattern(As);
+  As.forEach((A, p) => { A.pg = p; });
   let res = As.map((A) => buildPage(A));
   const votes = {}, sizes = {};
   res.forEach((R) => Object.keys(R.info.votes || {}).forEach((k) => { votes[k] = (votes[k] || 0) + R.info.votes[k]; }));
@@ -292,11 +329,11 @@ export function scoreFromAnalyses(As0) {
   const meterOf = Object.keys(sysBar).length ? (pi, si) => (sysBar[pi + ':' + si] ? meterOfBar(sysBar[pi + ':' + si]) : meter) : null;
   const opts = { beats: meter[0], beatType: meter[1], meterOf };
   const flips = new Set();
-  for (let it = 0; it < 2; it++) {
+  for (let it = 0; it < 3; it++) {
     const r = analyseAll(pages(), Object.assign({}, opts, { voicesSeq: true })); // (blancas y negras corregidas por lo que suma cada voz nota a nota)
     let added = 0;
     const fullOf = (pi, i) => { const P = res[pi].page, si = P.systems.findIndex((sy) => sy.indexOf(P.staves[i]) >= 0); return r.sysFull[pi + ':' + si] || full; };
-    fixByRhythm(res, r, fullOf).forEach((x) => { if (!flips.has(x)) { flips.add(x); added++; } });
+    [...fixByRhythm(res, r, fullOf), ...fixByMeter(res, r, fullOf)].forEach((x) => { if (!flips.has(x)) { flips.add(x); added++; } });
     if (!added) break;
     res = As.map((A, p) => buildPage(A, keys[p], flips, sysSize));
   }

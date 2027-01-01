@@ -363,7 +363,17 @@ function analyse(pages, opts = {}) {
       const keyAt = (x) => { let v = key; keyChg.forEach((c) => { if (c.x < x) v = c.val; }); return v; };
       // Notas: posición, plica y duración.
       // Cada puntillo es de la cabeza más cercana a su izquierda.
-      const dotOwner = (g) => heads.filter((h) => g.x > h.x + h.w * 0.8 && g.x < h.x + h.w + sp * 2.2).sort((p, q) => Math.abs(p.y - g.y) - Math.abs(q.y - g.y) || q.x - p.x)[0];
+      // (en una escaneada, dos puntillos en columna y dos notas en columna: uno para cada una, aunque los dos queden más cerca de la misma)
+      const dotNear = (g) => heads.filter((h) => g.x > h.x + h.w * 0.8 && g.x < h.x + h.w + sp * 2.2).sort((p, q) => Math.abs(p.y - g.y) - Math.abs(q.y - g.y) || q.x - p.x), dotMemo = new Map();
+      if (G.some((g) => g.c === 0x2E && g.font === 'omr')) {
+        const ds = G.filter((g) => g.c === 0x2E), own = ds.map((g) => dotNear(g)[0]);
+        ds.forEach((g, i) => ds.forEach((d, j) => {
+          if (i === j || !own[i] || own[i] !== own[j] || Math.abs(g.x - d.x) > sp * 0.4 || Math.abs(g.y - own[i].y) < Math.abs(d.y - own[i].y)) return;
+          const o = dotNear(g).find((h) => h !== own[i] && Math.abs(h.x - own[i].x) < sp * 0.5 && Math.abs(h.y - g.y) < sp * 0.75 && own.indexOf(h) < 0);
+          if (o) { own[i] = o; dotMemo.set(g, o); }
+        }));
+      }
+      const dotOwner = (g) => dotMemo.get(g) || dotNear(g)[0];
       const notes = [].concat.apply([], heads.map((h) => {
         const step = Math.round((h.y - st.bot) / (sp / 2)), d = base(clefAt(h.x)) + step;
         // Plica hacia arriba: sale del lado derecho de la cabeza; hacia abajo, del izquierdo. Siempre desde la propia nota.
@@ -903,7 +913,7 @@ export function analyseAll(pages, opts = {}) {
 }
 
 // Versión del lector: si cambia, se vuelven a leer las partituras guardadas.
-export const VERSION = 41;
+export const VERSION = 42;
 
 // Nombres de las voces a partir del nombre de cada pentagrama (S., A., Veu 1, Piano…).
 const ABBR = [[/^(s|sop|soprano|soprani|tiples?)\.?$/i, 'Soprano'], [/^(a|c|alt|alto|contralt|contralto)\.?$/i, 'Contralto'], [/^(t|ten|tenor|tenore)\.?$/i, 'Tenor'], [/^(b|bs|bajo|baix|bass|basso|bar)\.?$/i, 'Bajo'], [/^(p|pno|piano)\.?$/i, 'Piano']];
